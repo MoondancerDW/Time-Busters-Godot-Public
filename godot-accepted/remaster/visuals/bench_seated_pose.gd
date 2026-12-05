@@ -27,4 +27,6 @@ static func apply(actor: Dictionary, seat_top: Vector3, facing: Vector3, role: i
 	var result := actor.duplicate()
 	result.position = seat_top - Vector3.UP * Seating.SEAT_HEIGHT
 	result.meshes = cached.meshes if actor.get("visible", true) else []
+	result["actor_mod_variant"] = "seated"
+	result["actor_model_pose"] = {"root":pose, "parts":[], "model_asset":-1, "skeleton_asset":-1}
 	return result

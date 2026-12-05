@@ -47,6 +47,7 @@ const LinkSession = preload("res://remaster/link_session.gd")
 const LinkMenu = preload("res://remaster/link_menu.gd")
 const GuestAudio = preload("res://remaster/guest_audio.gd")
 const PropModels = preload("res://remaster/visuals/prop_models.gd")
+const ActorModels = preload("res://remaster/visuals/actor_models.gd")
 const TextureEnhancement = preload("res://remaster/visuals/texture_enhancement.gd")
 const WorldLighting = preload("res://remaster/visuals/world_lighting.gd")
 const ArenaBackdrop = preload("res://remaster/visuals/arena_backdrop.gd")
@@ -60,6 +61,8 @@ var remaster_atmosphere = Atmosphere.new()
 var remaster_link = LinkSession.new()
 var remaster_guest_audio = GuestAudio.new()
 var remaster_prop_models = PropModels.new()
+var remaster_actor_models := ActorModels.new()
+var _actor_mod_pose_export := false
 var remaster_lighting = WorldLighting.new()
 var remaster_scenery = Scenery.new()
 var remaster_destruction = Destruction.new()
@@ -420,6 +423,15 @@ func _ensure_bridge() -> bool:
 	_native_audio.consume_packets(output.get("audio_output", []))
 	return true
 
+func _sync_actor_mod_poses() -> void:
+	if bridge == null or not bridge.has_method("set_actor_mod_pose_enabled"):
+		return
+	var needed := not _playing_from_host and (remaster_actor_models.wants_native_pose() or remaster_link.peer_wants_actor_pose())
+	if needed != _actor_mod_pose_export:
+		bridge.call("set_actor_mod_pose_enabled", needed)
+		_actor_mod_pose_export = needed
+
+
 func _refresh_levels() -> void:
 	_levels.clear()
 	var names: Array[String] = []
@@ -580,6 +592,8 @@ func _clear_world() -> void:
 	remaster_atmosphere.set_level("")
 	remaster_lighting.set_level("")
 	remaster_scenery.configure({}, false)
+	remaster_actor_models.set_scene("", "", false)
+	_sync_actor_mod_poses()
 	remaster_prop_models.set_scene("", "", false)
 	_pose_origins.clear()
 	_pose_offsets.clear()
@@ -941,11 +955,13 @@ func _present(frame: Dictionary) -> void:
 	temple_lift_view.present(self,frame)
 	remaster_atmosphere.present_water_contacts(frame, _actor_nodes, native_audio_enabled)
 	_apply_authored_finishes(frame)
+	remaster_actor_models.present(frame.get("actors", []), _actor_nodes)
 	remaster_prop_models.present(frame.get("actors", []), _actor_nodes)
 	if cinematic_sets.enabled:
 		for actor: Dictionary in frame.get("actors",[]):
 			var stock := _actor_nodes.get(int(actor.uid)) as Node3D
 			if stock != null and not cinematic_sets.includes_actor(stock):
+				remaster_actor_models.show_review_actor(int(actor.uid), stock, false)
 				remaster_prop_models.show_review_actor(int(actor.uid),stock,false)
 	_native_effects.present(frame.get("effects_meshes", []))
 	var dark: float = clampf(float(frame.get("fade_dark", 0)) / 4096.0, 0.0, 1.0)
@@ -1043,6 +1059,7 @@ func _advance_native(p1_buttons: int, p2_buttons: int, async_checkpoint: bool = 
 		return {"ok":false, "error":"No loaded world"}
 	if _checkpoint_reader != null or (_checkpoint_writer != null and _native_save_request(last_frame) != 0):
 		return last_frame
+	_sync_actor_mod_poses()
 	var rest := remaster_bench.prepare(last_frame, p1_buttons, p2_buttons, _gameplay_input_allowed())
 	var frame: Dictionary
 	if rest.is_empty():
@@ -1108,6 +1125,7 @@ func _physics_process(_delta: float) -> void:
 	if _playing_from_host:
 		var visitor_mask := remaster_input.mask(0, false, BUTTONS) if _gameplay_input_allowed() else 0
 		_update_view_input(_delta)
+		remaster_link.set_actor_pose_request(remaster_actor_models.wants_native_pose())
 		remaster_link.send_input(visitor_mask, _camera_offsets[0])
 		return
 	if automatic_simulation and has_input_focus:
@@ -1162,6 +1180,7 @@ func _setup_remaster() -> void:
 	add_child(remaster_lighting)
 	add_child(remaster_scenery)
 	add_child(remaster_prop_models)
+	add_child(remaster_actor_models)
 	for environment: Environment in [_backdrop._black, _backdrop._composite, remaster_views._flat_environment, remaster_views._sky_environment]:
 		remaster_lighting.apply_environment(environment)
 	add_child(remaster_link)
@@ -1274,6 +1293,8 @@ func _configure_scenery() -> void:
 	_native_hud_sprites.set_high_resolution(high_res)
 	_native_overlay.set_high_resolution(high_res)
 	remaster_prop_models.set_scene(str(scene_info.get("level", "")), str(scene_info.get("language", "")), enabled)
+	remaster_actor_models.set_scene(str(scene_info.get("level", "")), str(scene_info.get("language", "")), enabled)
+	_sync_actor_mod_poses()
 	remaster_scenery.configure(scene_info, enabled, remaster_lighting.is_active(), _scenery_guards)
 	remaster_views.set_camera_props(remaster_scenery.camera_occluders())
 	var sun_direction: Vector3 = remaster_lighting.sunset_direction() if enabled else Vector3.ZERO
@@ -1846,6 +1867,7 @@ func _process(_delta: float) -> void:
 			if is_instance_valid(node):
 				var offset: Vector3 = _pose_offsets[uid]
 				node.position = offset * (1.0 - alpha)
+				remaster_actor_models.apply_offset(uid, node.position)
 				remaster_prop_models.apply_offset(uid, node.position)
 		if _interpolate_camera:
 			_camera.global_transform = _camera_from.interpolate_with(_camera_to, alpha)

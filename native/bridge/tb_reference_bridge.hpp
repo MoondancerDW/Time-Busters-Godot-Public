@@ -12,6 +12,7 @@
 class TbReferenceBridge : public godot::RefCounted {
     GDCLASS(TbReferenceBridge, godot::RefCounted)
     bool high_detail_actors = false;
+    bool actor_mod_pose_enabled = false;
     struct State;
     struct Session;
     struct AudioOutput;
@@ -49,6 +50,7 @@ public:
     godot::Dictionary get_frame() const;
     godot::Dictionary get_review_frame() const;
     void set_high_detail_actors(bool enabled);
+    void set_actor_mod_pose_enabled(bool enabled);
     godot::Dictionary step(int64_t p1_buttons, int64_t p2_buttons=0);
     godot::Dictionary step_with_resting_players(int64_t p1_buttons, int64_t p2_buttons, const godot::Dictionary &feet);
     godot::Dictionary skip_speech();

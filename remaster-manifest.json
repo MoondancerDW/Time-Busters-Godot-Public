@@ -5,8 +5,8 @@
       "sha256": "732340142e867305e8ff77bf06841e882dec73bfed2f574240043236b2bf40ca"
     },
     "README-Remaster.md": {
-      "bytes": 28063,
-      "sha256": "d6e3cba2a36b6ef60f8527814391c9a2f27e684fd1599d58284cef306bffd160"
+      "bytes": 33861,
+      "sha256": "4d4a2cb6be9c92bf42824acab2809dd7f97cea03862cebe586bd720546f24c20"
     },
     "RESTORE.md": {
       "bytes": 2814,
@@ -85,8 +85,8 @@
       "sha256": "a0d2c1287d0c750fb8081fe862cb794df1a9f1e117c432ec8e71d6f79303751d"
     },
     "godot-accepted/reference/main.gd": {
-      "bytes": 89055,
-      "sha256": "c0f7e4c06b20e8bff603c6449569bb57f2228fbce8ade1f471ba1b30263acdd5"
+      "bytes": 90160,
+      "sha256": "b65defefc344a8360c0936515232d954eb78ff37218357ae7a1dadb3908f72f1"
     },
     "godot-accepted/reference/main.gd.uid": {
       "bytes": 20,
@@ -289,8 +289,8 @@
       "sha256": "fe8739148023b29c70b6934e2e75a78dc282628c5499f6310e258a85f353e54c"
     },
     "godot-accepted/remaster/link_session.gd": {
-      "bytes": 9312,
-      "sha256": "0c656542e0cf1fdc7cad19770275859149b25db55801b96629a059d06e77c7c5"
+      "bytes": 10564,
+      "sha256": "f7921eb3457c3defd61ef51654db785b44f27f284e3841d8a36b93df6a21c435"
     },
     "godot-accepted/remaster/link_session.gd.uid": {
       "bytes": 20,
@@ -316,6 +316,10 @@
       "bytes": 20,
       "sha256": "2a3049fa9f2cc76a43342d57dad6ec6fcda19a534404cb08fcecc2a50cea219f"
     },
+    "godot-accepted/remaster/tools/export_actor_rig.gd": {
+      "bytes": 3825,
+      "sha256": "bd19c4ca8c5ef61130a7ac23b84f72de6740b6ad9263983c91fb38ef8c3fe65a"
+    },
     "godot-accepted/remaster/viewer/location_viewer.gd": {
       "bytes": 24212,
       "sha256": "e321593082ef8bab2e86db0d00b904884a9ff21ef7a01094b4b0a4c5e8606fbd"
@@ -331,6 +335,10 @@
     "godot-accepted/remaster/viewer/viewer_smoke.gd": {
       "bytes": 6764,
       "sha256": "8b402056049f221246c400ae14881fb51ad00767c91a6c0876cb9fc81d50d17a"
+    },
+    "godot-accepted/remaster/visuals/actor_models.gd": {
+      "bytes": 18128,
+      "sha256": "61de9bd46f284602c962d6b847f01b8db8a1b0e7a390a181b48c31b92d7b4130"
     },
     "godot-accepted/remaster/visuals/aperture_directions.gd": {
       "bytes": 2398,
@@ -377,8 +385,8 @@
       "sha256": "16b11d8ca0f72b72d8b6accba026c0021b23181ae23ca3f32607e4c2c98c86df"
     },
     "godot-accepted/remaster/visuals/bench_seated_pose.gd": {
-      "bytes": 1409,
-      "sha256": "02c0df33d8b1574c95ee97325bf6c95d234cc2617fc8084d3f0bce13146975d0"
+      "bytes": 1544,
+      "sha256": "a852a2e48da05f65ffd0eee21c14d84f75168aa2a89313ba01e15ccbff41fa5e"
     },
     "godot-accepted/remaster/visuals/canopy_light_shafts.gd": {
       "bytes": 2233,
@@ -837,12 +845,12 @@
       "sha256": "f1eb05f9fa80a2a7ede62e48b224fc285aec2e73f3faa3ad43800588641d1150"
     },
     "native/bridge/reference_bridge.cpp": {
-      "bytes": 63674,
-      "sha256": "a9690ba8d21cf1ac87294c3905afd5acb0d190460d7399d92dca1d77508e4f2a"
+      "bytes": 68059,
+      "sha256": "9d05165d0ed5e09a8442341fc21d206a17b7d8b8f0810231eb3fcfdfc09aac4b"
     },
     "native/bridge/tb_reference_bridge.hpp": {
-      "bytes": 3092,
-      "sha256": "aede9147c429d7ad04b3a2c1a256aebbea892354bb9004202b403e5b50ec0e27"
+      "bytes": 3186,
+      "sha256": "a08a0e7d7054dbfe9ab51b35eb41e78a26c0605ff9d1c38e6a6a23fc1dd2039d"
     },
     "native/libraries/libref_codec.a": {
       "bytes": 3209482,
@@ -3093,7 +3101,7 @@
       "sha256": "2deeedfda42c5d98baf0175c605ea8106598b946cb52641b2fb7fbb72199a619"
     }
   },
-  "native_dll_sha256": "9b7b1c7cee465888702f8456c671cd2ea175ef6a5010a42df8aa2f53b8305047",
-  "revision": "7edfb45922e8",
+  "native_dll_sha256": "d7f76dd190462ad0d9e16dc3cb81e29d137ea3fb103ed15001de6d93d1582743",
+  "revision": "67e76be1260f",
   "scope": "Godot presentation and native reference source"
 }

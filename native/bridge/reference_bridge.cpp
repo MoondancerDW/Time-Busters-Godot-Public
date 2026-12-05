@@ -10,6 +10,7 @@
 #include <godot_cpp/variant/packed_string_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
 #include "bb/bze.h"
 #include "bb/tb_actor.h"
 #include "bb/tb_level.h"
@@ -311,6 +312,7 @@ void TbReferenceBridge::_bind_methods(){
     ClassDB::bind_method(D_METHOD("get_scene"),&TbReferenceBridge::get_scene);
     ClassDB::bind_method(D_METHOD("get_frame"),&TbReferenceBridge::get_frame);
     ClassDB::bind_method(D_METHOD("set_high_detail_actors", "enabled"), &TbReferenceBridge::set_high_detail_actors);
+    ClassDB::bind_method(D_METHOD("set_actor_mod_pose_enabled", "enabled"), &TbReferenceBridge::set_actor_mod_pose_enabled);
     ClassDB::bind_method(D_METHOD("get_review_frame"),&TbReferenceBridge::get_review_frame);
     ClassDB::bind_method(D_METHOD("step","p1_buttons","p2_buttons"),&TbReferenceBridge::step,DEFVAL(0));
     ClassDB::bind_method(D_METHOD("step_with_resting_players", "p1_buttons", "p2_buttons", "feet"), &TbReferenceBridge::step_with_resting_players);
@@ -519,9 +521,14 @@ void TbReferenceBridge::advance_session(Array &events,Array &audio_packets){
         emit("session_level_loaded");session->clear_transition();last_error="";
     }catch(const std::exception &error){session->blocked=true;session->error=str(error.what());emit("session_transition_blocked");}
 }
+static Basis actor_mod_basis(const std::array<float, 9> &m) {
+    // Change basis on both sides: PS1 x, y-down, z-back to Godot x, y-up, z-forward.
+    return Basis(Vector3(m[0], -m[3], -m[6]), Vector3(-m[1], m[4], m[7]), Vector3(-m[2], m[5], m[8]));
+}
+
 static void pose_world_actor(const bb::game::TbWorld &world, const bb::game::TbActor &actor,
                              const bb::ActorModel &model, const bb::AnimState &animation,
-                             std::vector<bb::Mesh> &out) {
+                             std::vector<bb::Mesh> &out, Transform3D *mod_root) {
     bb::game::Mat root;
     if (world.presentationHungRoot(actor, root)) {
         std::array<float, 9> basis;
@@ -529,10 +536,73 @@ static void pose_world_actor(const bb::game::TbWorld &world, const bb::game::TbA
         // The native hung record already contains the parent basis and local yaw.
         bb::poseActor(model, animation, {root.t.x, root.t.y, root.t.z}, {},
                       {4096, 4096, 4096}, out, {}, &basis);
+        if (mod_root) *mod_root = Transform3D(actor_mod_basis(basis), ps1(root.t));
         return;
     }
     bb::poseActor(model, animation, {actor.pos.x, actor.pos.y, actor.pos.z},
                   {actor.pitch, actor.yaw, actor.roll}, {actor.scale[0], actor.scale[1], actor.scale[2]}, out);
+    if (mod_root) {
+        bb::TodPart coordinate;
+        coordinate.rot = {actor.pitch, actor.yaw, actor.roll};
+        coordinate.scale = {actor.scale[0], actor.scale[1], actor.scale[2]};
+        bb::rebuildPart(coordinate);
+        *mod_root = Transform3D(actor_mod_basis(coordinate.m), ps1(actor.pos));
+    }
+}
+
+static bool actor_mod_part_drawn(const bb::ActorModel &model, const bb::TodPart &part, const Basis &basis) {
+    if (part.dead || !(part.flags & 6) || (part.flags & 0x8000) ||
+        part.object < 0 || size_t(part.object) >= model.objects.size() || !basis.is_finite())
+        return false;
+    // Match poseActor's Q12 zero-matrix draw rule, including the last row's final byte.
+    for (size_t i = 0; i < 8; ++i)
+        if (std::lround(basis.rows[i / 3][i % 3] * 4096.0f) != 0) return true;
+    const auto zz = std::lround(basis.rows[2][2] * 4096.0f);
+    return zz < 0 || zz >= 256;
+}
+
+static Dictionary actor_mod_pose(const bb::ActorModel &model, const bb::AnimState &animation, const Transform3D &root) {
+    if (!root.is_finite() || std::abs(root.basis.determinant()) < 1e-12f) return {};
+    struct Coordinate {
+        Transform3D world;
+        int parent = -2;  // 1-based TOD slot, -1 actor root, -2 unattached.
+        uint8_t resolved = 0;
+    };
+    const auto &native_parts = animation.parts;
+    std::vector<Coordinate> composed(native_parts.size());
+    const auto resolve = [&](auto &&self, size_t index) -> const Transform3D & {
+        auto &coordinate = composed[index];
+        if (coordinate.resolved == 2) return coordinate.world;
+        coordinate.resolved = 1;
+        const auto &part = native_parts[index];
+        const auto &trans = part.trans;
+        const Transform3D local(actor_mod_basis(part.m), ps1({trans[0], trans[1], trans[2]}));
+        const int parent = part.parent;
+        if (parent == -1) {
+            coordinate.world = root * local;
+            coordinate.parent = -1;
+        } else if (parent >= 0 && size_t(parent) < native_parts.size() && composed[size_t(parent)].resolved != 1) {
+            coordinate.world = self(self, size_t(parent)) * local;
+            coordinate.parent = parent + 1;
+        } else {
+            // Unattached coordinates are already in world space. A cyclic parent
+            // also terminates here, just as it does in the geometry renderer.
+            coordinate.world = local;
+        }
+        coordinate.resolved = 2;
+        return coordinate.world;
+    };
+    Array parts;
+    const auto inverse = root.affine_inverse();
+    for (size_t i = 0; i < native_parts.size(); ++i) {
+        const auto &world = resolve(resolve, i);
+        const auto &part = native_parts[i];
+        // Packed TOD addresses part slots by offset+1, including helper and hidden parts.
+        parts.append(dict({{"id", int64_t(i + 1)}, {"parent", composed[i].parent}, {"object", part.object},
+            {"transform", inverse * world}, {"visible", actor_mod_part_drawn(model, part, world.basis)}}));
+    }
+    return dict({{"root", root}, {"parts", parts}, {"model_asset", model.modelAsset},
+        {"model_objects", int64_t(model.objects.size())}, {"skeleton_asset", model.skeletonAsset}});
 }
 
 static const bb::game::TbStateRec *review_state(const bb::game::TbActor &actor) {
@@ -599,7 +669,7 @@ static void review_initial_pose(const bb::game::TbActor &actor, const bb::ActorM
         pose.parts.push_back({.flags=4,.object=0,.parent=-1});
 }
 
-static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_detail) {
+static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_detail, bool export_mod_pose) {
     Array actors;
     const auto append_actor=[&](const bb::game::TbActor &a,bool player){Array posed;const auto *record=a.rec();
         const bool native_visible=a.drawn()&&!(a.f24&4)&&(player||a.active);
@@ -615,6 +685,7 @@ static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_deta
                                      actor_room != camera_room ? actor_room : -1;
         const bool visible=native_visible||review_pose||frustum_pose;bool animated=false;
         int presented_lod = a.lod;
+        std::optional<Dictionary> mod_pose;
         if((visible||portal_pose_room>0)&&a.model){std::vector<bb::Mesh> out;const auto &model=a.mesh?*a.mesh:*a.model;bb::AnimState rigid;
             // A class-5 block moves via the native mover without advancing an animation.
             const bool rigid_block = a.behaviour == 5 && model.objects.size() == 1;
@@ -633,7 +704,9 @@ static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_deta
                         presented_lod = 0;
                     }
                 }
-                pose_world_actor(world, a, *drawn_model, *pose, out);
+                Transform3D mod_root;
+                pose_world_actor(world, a, *drawn_model, *pose, out, export_mod_pose ? &mod_root : nullptr);
+                if (export_mod_pose && !out.empty()) mod_pose = actor_mod_pose(*drawn_model, *pose, mod_root);
                 // 0x465130: shade actor RGB after posing, before selecting PC texture variants.
                 if (a.shade) {
                     const int factor = 32 - a.shade;
@@ -654,6 +727,7 @@ static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_deta
             {"position",ps1(a.pos)},{"raw_position",raw(a.pos)},{"state",record?int(record->id):-1},{"anim",a.anim.anim},
             {"anim_frame",a.anim.frame},{"pose_parts",int64_t(a.anim.parts.size())},{"attach_part",a.anim.attachPart},
             {"research_debug",dict({{"hp",int(a.hp)},{"state_ticks",int(a.stateTicks)},{"hit_transition",int(a.hitTr)},{"contact",int(a.contact)},{"damage_in",int(a.dmgIn)},{"own_hurt",int(record?record->ownHurt:0)},{"f20",int64_t(a.f20)},{"f24",int64_t(a.f24)},{"f28",int64_t(a.f28)},{"parent",a.parent},{"ride_record",a.rideRec},{"ground_poly",a.groundPoly},{"velocity",raw({a.vel[0],a.vel[1],a.vel[2]})},{"state_flags_a",int64_t(record?record->flagsA:0)},{"state_flags_b",int64_t(record?record->flagsB:0)},{"state_flags_c",int64_t(record?record->flagsC:0)},{"yaw",a.yaw},{"pitch",a.pitch},{"roll",a.roll},{"path_node_index",a.path.node},{"path_point_index",a.path.index},{"path_fraction",a.path.fraction}})},{"visible",visible},{"animated",animated},{"meshes_worldspace",true},{"meshes",posed}});
+        if (mod_pose && !mod_pose->is_empty()) entry["actor_model_pose"] = *mod_pose;
         if (player) entry["control_pad"] = a.padIndex();
         if (portal_pose_room > 0) entry["portal_pose_room"] = portal_pose_room;
         if (a.view & 0x0c) {
@@ -684,7 +758,7 @@ static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_deta
 
 void TbReferenceBridge::capture_frame(const Array &events){
     if(!state)return;const auto &s=*state;auto &world=*s.world;
-    const Array actors=actor_payload(world,false,high_detail_actors);
+    const Array actors=actor_payload(world,false,high_detail_actors,actor_mod_pose_enabled);
     PackedStringArray unsupported;for(const auto &u:world.unsupported)unsupported.append(str(u));
     Array recorded_paths;
     for (const auto& node : world.pathNodes()) {
@@ -856,12 +930,18 @@ Dictionary TbReferenceBridge::get_frame()const{if(!state)return dict({{"ok",fals
 void TbReferenceBridge::set_high_detail_actors(bool enabled) {
     if (enabled == high_detail_actors) return;
     high_detail_actors = enabled;
-    if (state) frame_cache["actors"] = actor_payload(*state->world, false, enabled);
+    if (state) frame_cache["actors"] = actor_payload(*state->world, false, enabled, actor_mod_pose_enabled);
+}
+
+void TbReferenceBridge::set_actor_mod_pose_enabled(bool enabled) {
+    if (enabled == actor_mod_pose_enabled) return;
+    actor_mod_pose_enabled = enabled;
+    if (state) frame_cache["actors"] = actor_payload(*state->world, false, high_detail_actors, enabled);
 }
 
 Dictionary TbReferenceBridge::get_review_frame() const {
     auto snapshot = get_frame();
-    if (state) snapshot["actors"] = actor_payload(*state->world, true, true);
+    if (state) snapshot["actors"] = actor_payload(*state->world, true, true, actor_mod_pose_enabled);
     return snapshot;
 }
 Dictionary TbReferenceBridge::skip_speech(){if(!state)return dict({{"ok",false},{"error","No level loaded"}});

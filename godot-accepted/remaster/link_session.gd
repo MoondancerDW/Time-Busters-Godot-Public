@@ -25,6 +25,9 @@ var _remote_serial := -1
 var _input_mask := 0
 var _input_time := -INPUT_TIMEOUT
 var _fresh := false
+var _remote_actor_pose_requested := false
+var _sent_actor_pose_generation := -1
+var _sent_actor_pose_request := false
 var _key := ""
 var _frame_index := 0
 var _partial_index := -1
@@ -71,6 +74,9 @@ func close() -> void:
 	remote_look = Vector2.ZERO
 	_input_time = -INPUT_TIMEOUT
 	_fresh = false
+	_remote_actor_pose_requested = false
+	_sent_actor_pose_generation = -1
+	_sent_actor_pose_request = false
 	_partial_index = -1
 	_partial.clear()
 
@@ -87,6 +93,7 @@ func _peer_disconnected(id: int) -> void:
 	_input_mask = 0
 	_remote_serial = -1
 	_fresh = false
+	_remote_actor_pose_requested = false
 	status_changed.emit("Связь с напарником потеряна")
 	remote_lost.emit()
 
@@ -106,16 +113,16 @@ func _process(_delta: float) -> void:
 		if source == peer_id and not bytes.is_empty() and bytes.size() <= MAX_FRAME:
 			_receive(bytes)
 
-func _send(message: Array, channel: int, reliable: bool) -> void:
+func _send(message: Array, channel: int, reliable: bool) -> bool:
 	if peer_id == 0 or wire.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
-		return
+		return false
 	var bytes := var_to_bytes(message)
 	if bytes.size() > MAX_FRAME:
-		return
+		return false
 	wire.set_target_peer(peer_id)
 	wire.set_transfer_channel(channel)
 	wire.set_transfer_mode(MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED)
-	wire.put_packet(bytes)
+	return wire.put_packet(bytes) == OK
 
 func _receive(bytes: PackedByteArray) -> void:
 	var value: Variant = bytes_to_var(bytes)
@@ -131,6 +138,9 @@ func _receive(bytes: PackedByteArray) -> void:
 			_fresh = true
 			_send(["welcome", PROTOCOL], 0, true)
 			status_changed.emit("Напарник подключён")
+		elif verified and message.size() == 3 and message[0] == "actor_pose":
+			if message[1] == generation and message[2] is bool:
+				_remote_actor_pose_requested = message[2]
 		elif verified and message.size() == 5 and message[0] == "input":
 			if message[1] != generation or not message[2] is int or not message[3] is int or not message[4] is Vector2:
 				return
@@ -214,6 +224,20 @@ func latency_ms() -> int:
 		return -1
 	return roundi(connected.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
 
+func peer_wants_actor_pose() -> bool:
+	return role == "host" and verified and _remote_actor_pose_requested
+
+
+func set_actor_pose_request(enabled: bool) -> void:
+	if role != "guest" or not verified or generation < 0:
+		return
+	if _sent_actor_pose_generation == generation and _sent_actor_pose_request == enabled:
+		return
+	if _send(["actor_pose", generation, enabled], 0, true):
+		_sent_actor_pose_generation = generation
+		_sent_actor_pose_request = enabled
+
+
 func send_input(mask: int, look := Vector2.ZERO) -> void:
 	if role == "guest" and verified and generation >= 0:
 		serial += 1
@@ -238,6 +262,14 @@ func publish(level: String, language: String, frame: Dictionary, source_hash: St
 	for key: String in ["ok", "tick", "actors", "camera", "focus", "coop", "world_draw_zones", "texture_links", "overlay", "effects_meshes", "fade_dark", "visual", "bars", "destruction", "bench_seats", "bench_actions", "bench_site", "window_flight"]:
 		if frame.has(key):
 			view[key] = frame[key]
+	if not peer_wants_actor_pose() and view.has("actors"):
+		var actors: Array = view.actors
+		if actors.any(func(actor: Dictionary) -> bool: return actor.has("actor_model_pose")):
+			view.actors = []
+			for actor: Dictionary in actors:
+				var copy := actor.duplicate()
+				copy.erase("actor_model_pose")
+				view.actors.append(copy)
 	if not source_hash.is_empty():
 		view["resource_sha256"] = source_hash
 	var script_state: PackedByteArray = frame.get("script_state", PackedByteArray())
