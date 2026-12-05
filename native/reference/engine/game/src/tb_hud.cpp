@@ -868,7 +868,7 @@ void TbWorld::hudTick() {  // 0x463170 (class 6 entity, first in the list)
         {5, 0, 3, 3, uint16_t(GD[0x58] | GD[0x59] << 8)}, {6, 1, 4, 4, uint16_t(GD[0x5a] | GD[0x5b] << 8)}, {7, 4, 5, -1, pct}};
     for (const auto& c : pc) {
         Slide& sl = hud_.slide[c.slide];
-        if (hud_.slide[c.after].flags & 0x200) continue;
+        if ((S[4] & 2) && (hud_.slide[c.after].flags & 0x200)) continue;
         if (!(S[4] & 2)) {
             sl.flags = uint16_t((sl.flags & ~4) | 8);
         } else {

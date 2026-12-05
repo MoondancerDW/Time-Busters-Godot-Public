@@ -1,6 +1,16 @@
 class_name TbNativeHudSprites
 extends Control
 ## Own renderer for copied native HUD-sheet primitives. No simulation or text synthesis.
+var _resolve: Callable
+var _slots := PackedInt32Array()
+var _high_resolution := false
+func set_high_resolution(enabled: bool) -> void:
+	if enabled != _high_resolution:
+		_high_resolution = enabled
+		_crop_cache.clear()
+		texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if enabled else CanvasItem.TEXTURE_FILTER_NEAREST
+		queue_redraw()
+
 var _sheet: Array[Texture2D] = []
 var _rows: Array = []
 var _crop_cache: Dictionary = {}
@@ -17,30 +27,22 @@ func _notification(what: int) -> void:
 
 func clear_overlay() -> void:
 	_sheet.clear()
+	_slots.clear()
+	_resolve = Callable()
 	_rows.clear()
 	_crop_cache.clear()
 	_problems.clear()
 	queue_redraw()
 
-func configure_scene(scene: Dictionary, textures: Array[Texture2D]) -> void:
+func configure_scene(scene: Dictionary, textures: Array[Texture2D], resolve: Callable) -> void:
 	clear_overlay()
-	var indices: PackedInt32Array = scene.get("hud_sheet", PackedInt32Array())
-	var gamma_value: float = float(scene.get("pc_tex_gamma", 1.0))
-	for index: int in indices:
+	_slots = scene.get("hud_sheet", PackedInt32Array())
+	_resolve = resolve
+	for index: int in _slots:
 		if index < 0 or index >= textures.size() or textures[index] == null:
 			_sheet.append(null)
-			continue
-		var image: Image = textures[index].get_image()
-		if image == null or image.is_empty():
-			_sheet.append(null)
-			continue
-		if is_finite(gamma_value) and gamma_value > 0.0 and gamma_value != 1.0:
-			var rgba: PackedByteArray = image.get_data()
-			for pixel: int in range(0, rgba.size(), 4):
-				for channel: int in range(3):
-					rgba[pixel + channel] = clampi(int(floor(256.0 * pow(float(rgba[pixel + channel]) / 256.0, gamma_value))), 0, 255)
-			image = Image.create_from_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, rgba)
-		_sheet.append(ImageTexture.create_from_image(image))
+		else:
+			_sheet.append(_resolve.call(index, false))
 	queue_redraw()
 
 func _valid(row: Dictionary) -> bool:
@@ -74,9 +76,16 @@ func _crop(row: Dictionary) -> Texture2D:
 	var key := "%d/%d/%d/%d/%d" % [row.frame, row.u, row.v, row.w, row.h]
 	if _crop_cache.has(key):
 		return _crop_cache[key]
-	var image: Image = _sheet[int(row.frame)].get_image()
-	var region := Rect2i(int(row.u), int(row.v), mini(int(row.w) + 1, image.get_width() - int(row.u)), mini(int(row.h) + 1, image.get_height() - int(row.v)))
-	var cropped := ImageTexture.create_from_image(image.get_region(region))
+	var frame := int(row.frame)
+	var native_sheet := _sheet[frame]
+	var atlas: Texture2D = _resolve.call(_slots[frame], true) if _high_resolution else native_sheet
+	var scale_uv := atlas.get_size() / native_sheet.get_size()
+	var origin := Vector2(int(row.u), int(row.v))
+	var extent := Vector2(int(row.w) + 1, int(row.h) + 1).min(native_sheet.get_size() - origin)
+	var cropped := AtlasTexture.new()
+	cropped.atlas = atlas
+	cropped.region = Rect2(origin * scale_uv, extent * scale_uv)
+	cropped.filter_clip = true
 	_crop_cache[key] = cropped
 	return cropped
 

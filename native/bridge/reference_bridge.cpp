@@ -21,6 +21,7 @@
 #include "native_audio_output.hpp"
 #include <windows.h>
 #include <bcrypt.h>
+#undef far
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -276,6 +277,7 @@ static Array static_mesh_payload(const bb::Scene &scene, bb::game::TbWorld &worl
 }
 
 struct TbReferenceBridge::State {
+    std::set<int64_t> collected_bonus_props;
     fs::path data_root,path;String level,language,source_hash;bb::BzeFile container;bb::Scene scene;
     Dictionary scene_payload,native_entry;int level_index=-1;
     std::unique_ptr<bb::game::TbWorld> world;uint64_t event_sequence=0;bool pending_skip=false;
@@ -286,8 +288,8 @@ struct TbReferenceBridge::AudioOutput : TbNativeAudioTransport {};
 struct TbReferenceBridge::Session {
     std::array<PackedStringArray, 2> key_prompt_names;
     bool enabled=false,entered=false,requested=false,fading_out=false,blocked=false;
-    uint64_t generation=0,ticks=0;String target,origin,error;
-    void clear_transition(){requested=fading_out=blocked=false;target=origin=error="";}
+    uint64_t generation=0,ticks=0,fade_complete_tick=0;String target,origin,error;
+    void clear_transition(){requested=fading_out=blocked=false;fade_complete_tick=0;target=origin=error="";}
 };
 static int level_index(const String &name){
     for(int i=0;!bb::game::TbWorld::levelName(i).empty();++i)
@@ -308,9 +310,14 @@ void TbReferenceBridge::_bind_methods(){
     ClassDB::bind_method(D_METHOD("ack_save_request","success"),&TbReferenceBridge::ack_save_request);
     ClassDB::bind_method(D_METHOD("get_scene"),&TbReferenceBridge::get_scene);
     ClassDB::bind_method(D_METHOD("get_frame"),&TbReferenceBridge::get_frame);
+    ClassDB::bind_method(D_METHOD("set_high_detail_actors", "enabled"), &TbReferenceBridge::set_high_detail_actors);
+    ClassDB::bind_method(D_METHOD("get_review_frame"),&TbReferenceBridge::get_review_frame);
     ClassDB::bind_method(D_METHOD("step","p1_buttons","p2_buttons"),&TbReferenceBridge::step,DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("step_with_resting_players", "p1_buttons", "p2_buttons", "feet"), &TbReferenceBridge::step_with_resting_players);
     ClassDB::bind_method(D_METHOD("skip_speech"),&TbReferenceBridge::skip_speech);
     ClassDB::bind_method(D_METHOD("set_coop","enabled"),&TbReferenceBridge::set_coop);
+    ClassDB::bind_method(D_METHOD("get_debris_surfaces"), &TbReferenceBridge::get_debris_surfaces);
+    ClassDB::bind_method(D_METHOD("collect_bonus_carrot", "prop_id", "position", "player"), &TbReferenceBridge::collect_bonus_carrot);
     ClassDB::bind_method(D_METHOD("get_status"),&TbReferenceBridge::get_status);
     ClassDB::bind_method(D_METHOD("set_audio_output_enabled","enabled"),&TbReferenceBridge::set_audio_output_enabled);
     ClassDB::bind_method(D_METHOD("get_audio_output_status"),&TbReferenceBridge::get_audio_output_status);
@@ -393,10 +400,27 @@ std::unique_ptr<TbReferenceBridge::State> TbReferenceBridge::prepare_level(const
             textures.append(texture);
         }
         for (const auto &mesh : next->scene.skyMeshes) append_mesh_payload(sky, mesh);
+        Array zone_layout;
+        const auto &zone_models = next->world->presentationZones();
+        for (size_t slot = 1; slot < zone_models.size(); ++slot) {
+            const auto &model = zone_models[slot];
+            if (!model.present) continue;
+            const auto &box = model.box;
+            const auto size = Vector3(uint16_t(box[3]), uint16_t(box[4]), uint16_t(box[5])) * SCALE;
+            const auto origin = ps1({box[0], box[1], box[2] + uint16_t(box[5])});
+            Array openings;
+            for (const auto &portal : model.portals) {
+                PackedVector3Array points;
+                for (const auto &point : portal.pt) points.append(ps1(point));
+                openings.append(dict({{"to", portal.zone}, {"points", points}}));
+            }
+            zone_layout.append(dict({{"id", int32_t(slot)}, {"bounds", AABB(origin, size).grow(0.005f)},
+                                     {"portals", openings}}));
+        }
         next->scene_payload=dict({{"ok",true},{"schema_version",1},{"level",level},{"language",language},{"source_path",String(next->path.c_str())},
             {"source_sha256",next->source_hash},{"original_data_loaded",true},{"placeholder",false},{"coordinate_scale",SCALE},
             {"coordinate_space","GodotYUp"},{"winding","clockwise"},{"color_scale_applied",PC_VERTEX_MODULATION},{"world_far_clip",next->scene.tbFarClip*SCALE},
-            {"pc_tex_gamma",next->scene.pcTexGamma},{"textures",textures},{"overlay_font",overlay_font},{"hud_sheet",hud_sheet},{"static_meshes",meshes},{"sky_meshes",sky},
+            {"pc_tex_gamma",next->scene.pcTexGamma},{"textures",textures},{"overlay_font",overlay_font},{"hud_sheet",hud_sheet},{"static_meshes",meshes},{"sky_meshes",sky},{"room_layout",zone_layout},
             {"collision_polygons",int64_t(next->world->col.polys.size())},{"backend",BACKEND}});
         return next;
 }
@@ -478,8 +502,12 @@ void TbReferenceBridge::advance_session(Array &events,Array &audio_packets){
     if(!session->fading_out){
         if(!session->requested){session->origin=state->world->nextLevel>=0?"native_transition":"native_reload";
             session->target=state->world->nextLevel>=0?str(std::string(bb::game::TbWorld::levelName(state->world->nextLevel))):state->level;}
-        session->requested=false;session->fading_out=true;state->world->reloadStart();emit("session_reload_started");}
-    if(state->world->fade.level>0)return;
+        // Original host 0x401910 runs a fixed 16-frame reload fade. reloadStart advances the first frame.
+        constexpr uint64_t kReloadFadeFrames = 16;
+        session->requested=false;session->fading_out=true;
+        session->fade_complete_tick=session->ticks+kReloadFadeFrames-1;
+        state->world->reloadStart();emit("session_reload_started");}
+    if(session->ticks<session->fade_complete_tick)return;
     try{if(session->target.is_empty())throw std::runtime_error("Native transition target has no entry in the original level table");
         const PackedByteArray carried=bytes(state->world->GD);const bool coop=state->world->twoPlayer();
         const auto invuln=state->world->invuln;const auto cheats=state->world->cheats;const uint64_t event_sequence=state->event_sequence;
@@ -507,16 +535,105 @@ static void pose_world_actor(const bb::game::TbWorld &world, const bb::game::TbA
                   {actor.pitch, actor.yaw, actor.roll}, {actor.scale[0], actor.scale[1], actor.scale[2]}, out);
 }
 
-void TbReferenceBridge::capture_frame(const Array &events){
-    if(!state)return;const auto &s=*state;const auto &world=*s.world;Array actors;
+static const bb::game::TbStateRec *review_state(const bb::game::TbActor &actor) {
+    if (const auto *record = actor.rec()) return record;
+    // A camera-culled entity might never have run its first tick. Inspect
+    // the first authored state selected by event 2 (or event 1), without
+    // dispatching the state or running its scripts.
+    const auto find_event = [&](uint16_t event) {
+        return std::ranges::find(actor.trans, event, &bb::game::TbTransition::event);
+    };
+    auto transition = find_event(2);
+    if (transition == actor.trans.end()) transition = find_event(1);
+    if (transition == actor.trans.end()) return nullptr;
+    const auto record = std::ranges::find(actor.states, transition->seq[0], &bb::game::TbStateRec::id);
+    return record == actor.states.end() ? nullptr : &*record;
+}
+
+static bool review_authored_visible(const bb::game::TbWorld &world, const bb::game::TbActor &actor) {
+    if (!actor.drawn() || (actor.view & 0x20) || (actor.actBlock && !actor.activationPassed)) return false;
+    const auto *record = review_state(actor);
+    if (record && (record->flagsC & 0x20000)) return false;
+    if (actor.behaviour == 14 && (actor.flags10 & 4) && (actor.gdBit & ~7u) < 0x5e1 &&
+        (world.GD[500 + (actor.gdBit >> 3)] >> (actor.gdBit & 7) & 1))
+        return false;
+    return actor.behaviour != 6 && actor.behaviour != 7 && actor.behaviour != 9 &&
+           actor.behaviour != 16 && actor.behaviour != 31 && actor.behaviour != 35 && actor.behaviour != 39;
+}
+
+static bool review_can_pose(const bb::game::TbWorld &world, const bb::game::TbActor &actor) {
+    if (!review_authored_visible(world, actor)) return false;
+    if (!(actor.view & 0x4000) || actor.parent < 0) return true;
+    const auto *parent = world.entity(actor.parent);
+    return !parent || review_authored_visible(world, *parent);
+}
+
+static bool gameplay_frustum_pose(const bb::game::TbWorld &world, const bb::game::TbActor &actor) {
+    // Only native geometric culling can be left to Godot's wider view. Reuse
+    // a live pose and never synthesize a gameplay actor's first visible state.
+    if (!actor.frustumCulled || !actor.activationPassed || !(actor.f24 & 0x8000) ||
+        actor.parent >= 0 || actor.far || actor.sleep || world.freeView || world.lookMode() ||
+        !review_authored_visible(world, actor))
+        return false;
+    const auto &model = actor.mesh ? *actor.mesh : *actor.model;
+    const bool rigid = actor.behaviour == 0 ||
+                       (actor.behaviour == 5 && model.objects.size() == 1);
+    if (actor.anim.parts.empty() && !rigid) return false;
+    return true;
+}
+
+static int actor_render_room(const bb::game::TbWorld &world, const bb::game::TbActor &actor) {
+    return std::max(actor.zone > 0 ? int(actor.zone) : world.findZone(actor.pos), 0);
+}
+
+static void review_initial_pose(const bb::game::TbActor &actor, const bb::ActorModel &model,
+                                bb::AnimState &pose) {
+    // animTick operates on this temporary pose only. World logic, sounds
+    // and animation events are handled by the native game tick separately.
+    const auto *record = review_state(actor);
+    if (record && bb::findAnim(model, record->anim) >= 0)
+        bb::animTick(model, pose, record->anim, bb::AnimLoop);
+    else
+        bb::animTick(model, pose, 0, 0);
+    if (pose.parts.empty() && model.objects.size() == 1)
+        pose.parts.push_back({.flags=4,.object=0,.parent=-1});
+}
+
+static Array actor_payload(bb::game::TbWorld &world, bool review, bool high_detail) {
+    Array actors;
     const auto append_actor=[&](const bb::game::TbActor &a,bool player){Array posed;const auto *record=a.rec();
-        const bool visible=a.drawn()&&!(a.f24&4)&&(player||a.active);bool animated=false;
-        if(visible&&a.model){std::vector<bb::Mesh> out;const auto &model=a.mesh?*a.mesh:*a.model;bb::AnimState rigid;
-            rigid.parts.push_back({.flags=4,.object=0,.parent=-1});
+        const bool native_visible=a.drawn()&&!(a.f24&4)&&(player||a.active);
+        const bool review_pose=review&&!native_visible&&!player&&a.model&&review_can_pose(world,a);
+        const bool has_frustum_pose = !review && !native_visible && a.model &&
+                                      (a.f24 & 4) && gameplay_frustum_pose(world, a);
+        const int camera_room = std::max(int(world.visZones.front().zone), 0);
+        const int actor_room = has_frustum_pose ? actor_render_room(world, a) : 0;
+        const bool frustum_pose = has_frustum_pose && !player && actor_room == camera_room;
+        // Godot admits the pose only when it also draws the neighbouring room.
+        const int portal_pose_room = has_frustum_pose && player && a.hp > 0 &&
+                                     !(world.GD[0xa2] & 3) && actor_room > 0 &&
+                                     actor_room != camera_room ? actor_room : -1;
+        const bool visible=native_visible||review_pose||frustum_pose;bool animated=false;
+        int presented_lod = a.lod;
+        if((visible||portal_pose_room>0)&&a.model){std::vector<bb::Mesh> out;const auto &model=a.mesh?*a.mesh:*a.model;bb::AnimState rigid;
             // A class-5 block moves via the native mover without advancing an animation.
             const bool rigid_block = a.behaviour == 5 && model.objects.size() == 1;
             const bool still = a.anim.parts.empty() && (a.behaviour == 0 || rigid_block);
-            if(still||!a.anim.parts.empty()){pose_world_actor(world,a,model,still?rigid:a.anim,out);
+            if (still) rigid.parts.push_back({.flags=4,.object=0,.parent=-1});
+            else if (review_pose && a.anim.parts.empty()) review_initial_pose(a, model, rigid);
+            if(!rigid.parts.empty()||!a.anim.parts.empty()){
+                const bb::AnimState* pose = a.anim.parts.empty() ? &rigid : &a.anim;
+                const bb::ActorModel* drawn_model = &model;
+                bb::AnimState near_pose;
+                if (high_detail && a.lod && (a.view & 0x400)) {
+                    near_pose = *pose;
+                    if (auto near_model = world.presentationNearModel(a, near_pose)) {
+                        drawn_model = near_model;
+                        pose = &near_pose;
+                        presented_lod = 0;
+                    }
+                }
+                pose_world_actor(world, a, *drawn_model, *pose, out);
                 // 0x465130: shade actor RGB after posing, before selecting PC texture variants.
                 if (a.shade) {
                     const int factor = 32 - a.shade;
@@ -527,15 +644,47 @@ void TbReferenceBridge::capture_frame(const Array &events){
                 }
                 for (const auto &mesh : out) append_mesh_payload(posed, mesh);
                 animated = !still && !a.anim.parts.empty();}}
-        actors.append(dict({{"uid",int64_t(a.uid)},{"source_id",a.id},{"source_chunk",int64_t(a.chunk)},{"player",player},
+        // The extension may render remaster props, but attack timing is still native.
+        const bool striking = player && record && (record->flagsA & 0x80000) &&
+                              !(a.f20 & 0x410000) && !(a.f24 & 0x80);
+        auto entry = dict({{"attack_active",striking},{"attack_contact",striking && bool(record->flagsA & 0x1000000)},
+            {"attack_point",striking && a.attachPart >= 0 ? ps1(a.attachPos) : ps1(a.pos)},
+            {"active",a.active},{"native_behaviour",a.behaviour},
+            {"uid",int64_t(a.uid)},{"source_id",a.id},{"source_chunk",int64_t(a.chunk)},{"player",player},
             {"position",ps1(a.pos)},{"raw_position",raw(a.pos)},{"state",record?int(record->id):-1},{"anim",a.anim.anim},
             {"anim_frame",a.anim.frame},{"pose_parts",int64_t(a.anim.parts.size())},{"attach_part",a.anim.attachPart},
-            {"research_debug",dict({{"hp",int(a.hp)},{"state_ticks",int(a.stateTicks)},{"hit_transition",int(a.hitTr)},{"contact",int(a.contact)},{"damage_in",int(a.dmgIn)},{"own_hurt",int(record?record->ownHurt:0)},{"f20",int64_t(a.f20)},{"f24",int64_t(a.f24)},{"f28",int64_t(a.f28)},{"parent",a.parent},{"ride_record",a.rideRec},{"ground_poly",a.groundPoly},{"velocity",raw({a.vel[0],a.vel[1],a.vel[2]})},{"state_flags_a",int64_t(record?record->flagsA:0)},{"state_flags_b",int64_t(record?record->flagsB:0)},{"state_flags_c",int64_t(record?record->flagsC:0)},{"yaw",a.yaw},{"pitch",a.pitch},{"roll",a.roll},{"path_node_index",a.path.node},{"path_point_index",a.path.index},{"path_fraction",a.path.fraction}})},{"visible",visible},{"animated",animated},{"meshes_worldspace",true},{"meshes",posed}}));};
+            {"research_debug",dict({{"hp",int(a.hp)},{"state_ticks",int(a.stateTicks)},{"hit_transition",int(a.hitTr)},{"contact",int(a.contact)},{"damage_in",int(a.dmgIn)},{"own_hurt",int(record?record->ownHurt:0)},{"f20",int64_t(a.f20)},{"f24",int64_t(a.f24)},{"f28",int64_t(a.f28)},{"parent",a.parent},{"ride_record",a.rideRec},{"ground_poly",a.groundPoly},{"velocity",raw({a.vel[0],a.vel[1],a.vel[2]})},{"state_flags_a",int64_t(record?record->flagsA:0)},{"state_flags_b",int64_t(record?record->flagsB:0)},{"state_flags_c",int64_t(record?record->flagsC:0)},{"yaw",a.yaw},{"pitch",a.pitch},{"roll",a.roll},{"path_node_index",a.path.node},{"path_point_index",a.path.index},{"path_fraction",a.path.fraction}})},{"visible",visible},{"animated",animated},{"meshes_worldspace",true},{"meshes",posed}});
+        if (player) entry["control_pad"] = a.padIndex();
+        if (portal_pose_room > 0) entry["portal_pose_room"] = portal_pose_room;
+        if (a.view & 0x0c) {
+            Dictionary debug = entry["research_debug"];
+            debug["view"] = a.view;
+            debug["range"] = a.range;
+            debug["zone"] = a.zone;
+            debug["camera_zone"] = world.visZones.front().zone;
+            debug["far"] = a.far;
+            debug["activation_passed"] = a.activationPassed;
+            debug["frustum_culled"] = a.frustumCulled;
+            debug["frustum_pose"] = frustum_pose;
+        }
+        if (review) {
+            entry["review_zone"] = a.zone > 0 ? int(a.zone) : world.findZone(a.pos);
+            entry["native_lod"] = int(a.lod);
+            entry["presented_lod"] = presented_lod;
+        }
+        actors.append(entry);
+    };
     const auto &bugs=world.player(0), &taz=world.player(1);
     append_actor(bugs,true);
     append_actor(taz,true);
     for(const auto &a:world.actors)if(&a!=&bugs && &a!=&taz)append_actor(a,false);
     for(const auto &a:world.entities)if(&a!=&bugs && &a!=&taz)append_actor(a,false);
+    return actors;
+}
+
+void TbReferenceBridge::capture_frame(const Array &events){
+    if(!state)return;const auto &s=*state;auto &world=*s.world;
+    const Array actors=actor_payload(world,false,high_detail_actors);
     PackedStringArray unsupported;for(const auto &u:world.unsupported)unsupported.append(str(u));
     Array recorded_paths;
     for (const auto& node : world.pathNodes()) {
@@ -587,7 +736,28 @@ void TbReferenceBridge::capture_frame(const Array &events){
         {"native_entry",s.native_entry},{"game_data",bytes(world.GD)},{"script_state",bytes(world.S)},{"overlay",overlay},{"bars",world.bars},{"fade_dark",world.fade.dark},{"music_track",world.musicTrack},{"music_paused",world.musicPaused},{"backend",BACKEND}});
     refresh_session_cache();
 }
-Dictionary TbReferenceBridge::step(int64_t p1,int64_t p2){
+// A resting character still advances the native VM, contacts, camera and the rest of the level.
+// Resolve only a nearby on-foot player. A scripted transfer or forced movement breaks the hold.
+static void apply_rest_points(bb::game::TbWorld &world, const Dictionary &feet) {
+    for (size_t role = 0; role < 2; ++role) {
+        auto &actor = world.player(role);
+        const int64_t uid = actor.uid;
+        if (!feet.has(uid) || actor.parent >= 0 || actor.hp <= 0) continue;
+        const Variant point = feet[uid];
+        if (point.get_type() != Variant::VECTOR3) continue;
+        const Vector3 foot = point;
+        if (!foot.is_finite() || foot.distance_squared_to(ps1(actor.pos)) > 0.81f) continue;
+        actor.pos = {int32_t(std::lround(foot.x/SCALE)), int32_t(std::lround(-foot.y/SCALE)), int32_t(std::lround(-foot.z/SCALE))};
+        actor.vel = {};
+        actor.carry = {};
+    }
+}
+
+Dictionary TbReferenceBridge::step(int64_t p1, int64_t p2) {
+    return step_with_resting_players(p1, p2, Dictionary());
+}
+
+Dictionary TbReferenceBridge::step_with_resting_players(int64_t p1, int64_t p2, const Dictionary &feet) {
     if(!state)return dict({{"ok",false},{"error",last_error.is_empty()?String("No level loaded"):last_error}});
     if(p1<0||p1>65535||p2<0||p2>65535)return dict({{"ok",false},{"error","Pad mask outside 0..65535"}});
     if(session->enabled&&session->blocked)return dict({{"ok",false},{"loaded",true},{"blocked",true},{"error",session->error},{"session",session_payload()}});
@@ -618,7 +788,10 @@ Dictionary TbReferenceBridge::step(int64_t p1,int64_t p2){
         bb::game::PadInput pad1,pad2;pad1.buttons=uint16_t(p1);pad2.buttons=uint16_t(p2);
         {
             const bb::game::TbDialogMetricsScope dialogue(s.language == "RU");
+            if (!feet.is_empty()) apply_rest_points(world, feet);
             world.tick(pad1,pad2);
+            if (!feet.is_empty() && world.S[9] == 0 && !world.restart && world.nextLevel == old_next)
+                apply_rest_points(world, feet);
         }
         ++session->ticks;
         audio_packets.append(audio_output->drain(world.sfx,s.source_hash,session->generation,world.ticks,session->ticks));
@@ -639,8 +812,58 @@ Dictionary TbReferenceBridge::step(int64_t p1,int64_t p2){
         if(state)state->world->sfx.cmds.clear();audio_packets.append(audio_output->reset("simulation_error"));audio_output->set_music({},false,"");
         state.reset();scene_cache.clear();frame_cache.clear();return dict({{"ok",false},{"loaded",false},{"error",last_error},{"tick",tick},{"audio_output",audio_packets}});}
 }
+PackedVector3Array TbReferenceBridge::get_debris_surfaces() const {
+    PackedVector3Array faces;
+    if (!state) return faces;
+    const auto &collision = state->world->col;
+    for (const auto &polygon : collision.polys) {
+        if (polygon.nv < 3 || !bb::game::tbMoverPasses(collision.surfaces[polygon.surf].flags, 0)) continue;
+        const auto point = [&](size_t vertex) {
+            return ps1(collision.verts[collision.edges[polygon.edge + vertex].v]);
+        };
+        const Vector3 first = point(0);
+        for (size_t vertex = 1; vertex + 1 < polygon.nv; ++vertex) {
+            faces.append(first);
+            faces.append(point(vertex));
+            faces.append(point(vertex + 1));
+        }
+    }
+    return faces;
+}
+
+Dictionary TbReferenceBridge::collect_bonus_carrot(int64_t prop_id, const Vector3 &position, int64_t role) {
+    if (!state || prop_id < 1 || prop_id > 4096 || role < 0 || role > 1 || !position.is_finite())
+        return dict({{"ok",false}});
+    auto &world = *state->world;
+    if (session->requested || session->fading_out || session->blocked || world.quitToMenu || world.restart)
+        return dict({{"ok",false}});
+    const auto &player = world.player(size_t(role));
+    if (player.hp <= 0 || ps1(player.pos).distance_squared_to(position) > 0.75f * 0.75f ||
+        !state->collected_bonus_props.insert(prop_id).second)
+        return dict({{"ok",false}});
+    const int current = world.GD[0x58] | (world.GD[0x59] << 8);
+    const int next = current >= 100 ? current : current + 1;
+    world.GD[0x58] = uint8_t(next & 255);
+    world.GD[0x59] = uint8_t(next >> 8);
+    const auto data = bytes(world.GD);
+    frame_cache["game_data"] = data;
+    refresh_session_cache();
+    return dict({{"ok",true},{"game_data",data},{"hud",hud_payload()}});
+}
+
 Dictionary TbReferenceBridge::get_scene()const{if(!state)return dict({{"ok",false},{"error",last_error.is_empty()?String("No level loaded"):last_error}});return scene_cache.duplicate(true);}
 Dictionary TbReferenceBridge::get_frame()const{if(!state)return dict({{"ok",false},{"error",last_error.is_empty()?String("No level loaded"):last_error}});return frame_cache.duplicate(true);}
+void TbReferenceBridge::set_high_detail_actors(bool enabled) {
+    if (enabled == high_detail_actors) return;
+    high_detail_actors = enabled;
+    if (state) frame_cache["actors"] = actor_payload(*state->world, false, enabled);
+}
+
+Dictionary TbReferenceBridge::get_review_frame() const {
+    auto snapshot = get_frame();
+    if (state) snapshot["actors"] = actor_payload(*state->world, true, true);
+    return snapshot;
+}
 Dictionary TbReferenceBridge::skip_speech(){if(!state)return dict({{"ok",false},{"error","No level loaded"}});
     if(!state->world->speechPlaying())return dict({{"ok",false},{"error","No callback-managed speech is active"}});
     state->pending_skip=true;return dict({{"ok",true},{"mode","native_speechEnded_callback_next_step"}});}

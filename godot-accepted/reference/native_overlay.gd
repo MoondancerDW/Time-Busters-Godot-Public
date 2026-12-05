@@ -4,6 +4,23 @@ extends Control
 
 const RussianOverlayFont = preload("res://reference/russian_overlay_font.gd")
 
+var _resolve: Callable
+var _slots := PackedInt32Array()
+var _high_resolution := false
+var _snow_dialogue := false
+var _fine_letters := {}
+
+func set_high_resolution(enabled: bool) -> void:
+	_high_resolution = enabled
+	queue_redraw()
+
+func _letter(index: int) -> Texture2D:
+	if not _high_resolution:
+		return _font[index]
+	if not _fine_letters.has(index):
+		_fine_letters[index] = _resolve.call(_slots[index], true)
+	return _fine_letters[index]
+
 var _font: Array[Texture2D] = []
 var _russian_font: RussianOverlayFont
 var _glyphs: Array = []
@@ -23,7 +40,11 @@ func _notification(what: int) -> void:
 		queue_redraw()
 
 func clear_overlay() -> void:
+	_snow_dialogue = false
 	_font.clear()
+	_fine_letters.clear()
+	_slots.clear()
+	_resolve = Callable()
 	_russian_font = null
 	_glyphs.clear()
 	_boxes.clear()
@@ -31,31 +52,20 @@ func clear_overlay() -> void:
 	_source_font_count = 0
 	queue_redraw()
 
-func configure_scene(scene: Dictionary, textures: Array[Texture2D]) -> void:
+func configure_scene(scene: Dictionary, textures: Array[Texture2D], resolve: Callable) -> void:
 	clear_overlay()
+	_snow_dialogue = str(scene.get("level", "")) == "VIR01"
 	if str(scene.get("language", "")).to_upper() == "RU":
-		_russian_font = RussianOverlayFont.new()
-	var indices: PackedInt32Array = scene.get("overlay_font", PackedInt32Array())
+		_russian_font = RussianOverlayFont.new(str(scene.get("level", "")).to_upper() == "CREDITS")
+	_slots = scene.get("overlay_font", PackedInt32Array())
+	_resolve = resolve
 	var source_textures: Array = scene.get("textures", [])
-	_source_font_count = indices.size()
-	# Apply the source PC texel curve only to a private overlay image. Neither
-	# the immutable native RGBA bytes nor the world's textures are modified.
-	var gamma_value: float = float(scene.get("pc_tex_gamma", 1.0))
-	for index: int in indices:
+	_source_font_count = _slots.size()
+	for index: int in _slots:
 		if index < 0 or index >= textures.size() or textures[index] == null:
 			_font.append(null)
 			continue
-		var texture: Texture2D = textures[index]
-		if is_finite(gamma_value) and gamma_value > 0.0 and gamma_value != 1.0:
-			var image: Image = texture.get_image()
-			if image != null and not image.is_empty():
-				var rgba: PackedByteArray = image.get_data()
-				for pixel: int in range(0, rgba.size(), 4):
-					for channel: int in range(3):
-						rgba[pixel + channel] = clampi(int(floor(256.0 * pow(float(rgba[pixel + channel]) / 256.0, gamma_value))), 0, 255)
-				image = Image.create_from_data(image.get_width(), image.get_height(), false, Image.FORMAT_RGBA8, rgba)
-				texture = ImageTexture.create_from_image(image)
-		_font.append(texture)
+		_font.append(_resolve.call(index, false))
 		if _russian_font != null and index < source_textures.size() and source_textures[index] is Dictionary:
 			_russian_font.register_letter(_font.size(), source_textures[index])
 	queue_redraw()
@@ -107,7 +117,7 @@ func metrics() -> Dictionary:
 		"scale":native_scale(), "center":size * 0.5, "mouse_filter":mouse_filter, "focus_mode":focus_mode}
 
 func _box(rect: Rect2, scale_value: Vector2) -> void:
-	var inner := Color(0.25, 0.25, 0.25, 0.25)
+	var inner := Color(0.06, 0.08, 0.13, 0.49) if _snow_dialogue else Color(0.25, 0.25, 0.25, 0.25)
 	var outer := Color(0.15, 0.15, 0.15, 0.25)
 	draw_rect(rect, inner)
 	var outside := rect.grow_individual(11.0 * scale_value.x, 6.0 * scale_value.y, 11.0 * scale_value.x, 6.0 * scale_value.y)
@@ -116,11 +126,15 @@ func _box(rect: Rect2, scale_value: Vector2) -> void:
 	for edge: int in range(4):
 		var next: int = (edge + 1) % 4
 		draw_polygon(PackedVector2Array([a[edge], a[next], b[next], b[edge]]), PackedColorArray([inner, inner, outer, outer]))
-	# PC draws the center twice over the glyphs.
+	# The native panel composites its center twice.
 	draw_rect(rect, inner)
 
 func _draw() -> void:
 	var scale_value := native_scale()
+	# The shield-race dialogue lies over bright snow. Keep native box bounds,
+	# but composite the panel behind the lettering to preserve the ink color.
+	if _snow_dialogue:
+		_draw_boxes(scale_value)
 	for value: Variant in _glyphs:
 		if not value is Dictionary:
 			continue
@@ -130,7 +144,11 @@ func _draw() -> void:
 			var palette := int(value.get("pal", 0))
 			if _russian_font != null and _russian_font.draw_letter(self, glyph, rect.position, scale_value, palette):
 				continue
-			draw_texture_rect(_font[glyph - 1], rect, false, palette_mask(palette))
+			draw_texture_rect(_letter(glyph - 1), rect, false, palette_mask(palette))
+	if not _snow_dialogue:
+		_draw_boxes(scale_value)
+
+func _draw_boxes(scale_value: Vector2) -> void:
 	for value: Variant in _boxes:
 		if value is PackedInt32Array and value.size() == 4 and value[2] >= 0 and value[3] >= 0:
 			_box(Rect2(size * 0.5 + Vector2(value[0], value[1]) * scale_value, Vector2(value[2], value[3]) * scale_value), scale_value)

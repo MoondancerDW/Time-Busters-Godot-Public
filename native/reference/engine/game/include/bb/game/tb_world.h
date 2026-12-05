@@ -156,6 +156,8 @@ struct TbActor {
                                              // parent's every parent tick; the focus FindZone 0x460520 in 0x460630)
     bool inst = false;                       // +0x9c model instance made (classes 9 / 39 run their first tick once)
     bool active = false;                     // listed (ticked) this tick
+    bool activationPassed = false;            // authored activation, sampled before camera/range rejection
+    bool frustumCulled = false;                // presentation only: native geometric view rejection
     bool far = false;                        // unlisted only by the +0x76 range (incl. its sleep): Enhanced still draws it
     bool collidable = false;                 // in the contact list 0x4d2734 this tick (flags0 & 0x2000100 == 0x100)
     bool modelInst = false;                    // +0x9c model instance: built by its first anim tick (0x469210), freed by a release
@@ -252,6 +254,19 @@ public:
     TbActor* entity(int32_t uid);            // any entity by uid (nullptr if gone)
     const TbActor* entity(int32_t uid) const { return const_cast<TbWorld*>(this)->entity(uid); }
     // Presentation shares the native hung coordinate. A rider already has a world-space pose.
+    // Resolve the original close-up art onto a copy of the currently animated pose.
+    // rigSwap only writes its actor argument. Native LOD, attachments and events stay authoritative.
+    const ActorModel* presentationNearModel(const TbActor& actor, AnimState& pose) {
+        TbActor copy{};
+        copy.links = actor.links;
+        copy.modelList = actor.modelList;
+        copy.rigList = actor.rigList;
+        copy.anim = pose;
+        rigSwap(copy, nullptr, nullptr, 0);
+        if (copy.mesh) pose = std::move(copy.anim);
+        return copy.mesh;
+    }
+
     bool presentationHungRoot(const TbActor& actor, Mat& root) const {
         if (actor.parent < 0 || actor.rideRec || (actor.f20 & 8u)) return false;
         const TbActor* link = &actor;
@@ -551,6 +566,10 @@ private:
     struct ZonePortal { int16_t zone = 0; std::array<V3, 5> pt{}; };
     struct ZoneModel { bool present = false; std::array<int16_t, 6> box{}; std::vector<ZonePortal> portals; };
     std::array<ZoneModel, 50> zoneModels_{};
+public:
+    // Free cameras share the authored room boxes and openings with the native renderer.
+    const auto& presentationZones() const { return zoneModels_; }
+private:
     uint32_t zoneTick(TbActor& a);           // 0x44f550 (box test 0x448780): the zones' blocks for this entity
     std::vector<TbActor*> list_;             // entity list 0x4d4fd0 order: players at their file position
     V3 prevEye_;                             // 0x4d2750: camera position of the previous list build

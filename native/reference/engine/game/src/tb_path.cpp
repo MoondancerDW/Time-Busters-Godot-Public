@@ -260,8 +260,25 @@ void TbWorld::cameraPathFollow(const TbActor& focusActor) {
   for(int guard=0;consumed>desired&&guard<n*4;++guard) {first=cycle(first-1,n);second=cycle(second-1,n);segmentLength=length(minus(points[size_t(second)],points[size_t(first)]));consumed=sub(consumed,segmentLength);located=true;}
   segmentLength=add(segmentLength,sub(desired,consumed));
  }else {
-  for(int guard=0;guard<n*4;++guard) {const int32_t span=length(minus(points[size_t(second)],points[size_t(first)]));consumed=add(consumed,span);segmentLength=span;if(consumed>=desired) {located=true;break;}first=second;second=cycle(second+1,n);}
-  segmentLength=add(segmentLength,sub(desired,consumed));
+  int32_t remaining=desired;
+  auto walkForward=[&]() {
+   for(int guard=0;guard<n;++guard) {
+    const int32_t span=length(minus(points[size_t(second)],points[size_t(first)]));
+    if(span>0&&remaining<=span) {segmentLength=remaining;return true;}
+    remaining=sub(remaining,span);
+    first=second;second=cycle(second+1,n);
+   }
+   return false;
+  };
+  located=walkForward();
+  if(!located) {
+   const int32_t lapLength=sub(desired,remaining);
+   // Arc distances can exceed several laps of a short authored path.
+   if(lapLength>0) {
+    remaining=(remaining-1)%lapLength+1;
+    located=walkForward();
+   }
+  }
  }
  const V3 segment=minus(points[size_t(second)],points[size_t(first)]);const int32_t span=length(segment);
  if(!span||(!located&&camPath.distance>=0)) {unsupported.insert("camera path arc is degenerate");return;}

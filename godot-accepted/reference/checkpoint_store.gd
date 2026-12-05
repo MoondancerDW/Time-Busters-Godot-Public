@@ -18,6 +18,8 @@ const LOCAL_ROOT := AssetLayoutScript.DEVELOPER_SAVE_ROOT
 const SAVE_NAMESPACE := "backend-r28-combined-v1"
 const COMPATIBLE_NAMESPACES := ["backend-r27-cylinder-v1", "backend-r26-view-entry-v1", "backend-r25-paths-v1", "backend-r22-surfaces-v1", "backend-r20-stomp-v1", "backend-r16-state-v1", "backend-r09-skiplink-v1"]
 const POLICY := "level_entry_with_persistent_game_data"
+# This script state references bodies and a transfer machine that are recreated at level entry.
+const LEVEL_ENTRY_TRANSIENT_BYTES := {"TRCA01": [0xfe, 0xff, 0x100, 0x101]}
 const AUTHORED_SAVE_REQUEST := 6
 const NEW_SLOT_MODE := 2
 const NUMBERED_SLOT_LIMIT := 9999
@@ -28,6 +30,15 @@ var _identity_paths: Dictionary = AssetLayoutScript.metadata_paths()
 func _init() -> void:
 	if save_directory.is_empty():
 		save_directory = _save_root + "saves/" + SAVE_NAMESPACE
+
+func level_entry_game_data(level: String, captured: PackedByteArray) -> PackedByteArray:
+	var transient_bytes: Array = LEVEL_ENTRY_TRANSIENT_BYTES.get(level, [])
+	if transient_bytes.is_empty():
+		return captured
+	var entry := captured.duplicate()
+	for offset: int in transient_bytes:
+		entry[offset] = 0
+	return entry
 
 func _fail(message: String) -> Dictionary:
 	return {"ok":false, "error":message}
@@ -158,6 +169,8 @@ func save_eligibility(frame: Dictionary, authored_request: bool = false) -> Dict
 			"native_pause":int(state[9]), "native_control":int(state[0]), "cinematic":int(gd[0x9f]),
 			"demo":int(gd[0x8a]), "native_state_bytes":0x400, "camera_flags":camera_flags,
 		}}
+	if _pending_granny_revival(str(frame.get("level", "")), gd):
+		return {"ok":false, "code":"granny_revival_pending", "error":"Восстановите напарника и завершите урок Бабули. Затем нажмите P и F5."}
 	if not _original_camera_allowed(camera_flags):
 		return {"ok":false, "code":"camera_hold", "error":"Дождитесь завершения сцены; затем нажмите P и F5."}
 	if int(gd[0x9f]) != 0 or int(gd[0x8a]) != 0 or int(state[0]) != 0:
@@ -169,6 +182,11 @@ func save_eligibility(frame: Dictionary, authored_request: bool = false) -> Dict
 func _original_camera_allowed(flags: int) -> bool:
 	# Stock PC 0x40154d..0x40155b: hold bits block unless bit0 overrides them.
 	return (flags & 0x300) == 0 or (flags & 1) != 0
+
+func _pending_granny_revival(level: String, gd: PackedByteArray) -> bool:
+	# The ten-gear lesson temporarily downs a hero. The hub reload keeps
+	# that status but discards the lesson that revives them and opens the gate.
+	return level == "GRANNY" and gd.decode_u16(0x86) == 10 and (gd[0xa2] & 3) != 0 and (gd[0x121] & 3) == 0
 
 func _receipt_base(payload: Dictionary, gd: PackedByteArray, policy: String) -> bool:
 	var receipt: Variant = payload.get("save_safety")
@@ -196,7 +214,7 @@ func _certified_safety(payload: Dictionary, gd: PackedByteArray) -> bool:
 			and receipt.get("cinematic") == gd[0x9f] and receipt.get("demo") == gd[0x8a])
 	return _receipt_base(payload, gd, SAVE_SAFETY) and _original_camera_allowed(int(flags))
 
-func _is_current_file(path: String, root: String) -> bool:
+func _is_current_file(path: String, root: String, verified_sources: Dictionary) -> bool:
 	var envelope: Variant = _read_json(path, 65536)
 	if not envelope is Dictionary or envelope.get("format") != FORMAT:
 		return false
@@ -221,7 +239,7 @@ func _is_current_file(path: String, root: String) -> bool:
 	var level: Variant = payload.get("level")
 	if not language is String or language not in ["RU", "EN"] or not level is String:
 		return false
-	var identity := source_identity(root, language)
+	var identity := _verified_source(root, language, verified_sources)
 	if not identity.ok:
 		return false
 	for key: String in ["source_manifest_sha256", "profile_definition_sha256", "source_set_sha256"]:
@@ -229,26 +247,31 @@ func _is_current_file(path: String, root: String) -> bool:
 			return false
 	return _hex64(payload.get("level_source_sha256")) and identity.container_hashes.get(level, "") == payload.level_source_sha256
 
-func _write_path(slot: String, root: String) -> String:
+func _write_path(slot: String, root: String, verified_sources: Dictionary) -> String:
 	var path := _slot_path(slot)
 	if path.is_empty():
 		return path
 	var fork := path.get_base_dir().path_join(SAVE_NAMESPACE).path_join(slot + ".json")
 	var safe_fork := path.get_base_dir().path_join(SAVE_NAMESPACE).path_join("safe-entry-v1").path_join(slot + ".json")
 	if FileAccess.file_exists(safe_fork):
-		return safe_fork if _is_current_file(safe_fork, root) else ""
+		return safe_fork if _is_current_file(safe_fork, root, verified_sources) else ""
 	if FileAccess.file_exists(fork):
-		if _is_current_file(fork, root):
+		if _is_current_file(fork, root, verified_sources):
 			return fork
 		# A valid old current-backend child predates the safety receipt. Migrate
 		# separately; damaged/foreign children never fall back or get replaced.
-		var legacy := load_progress(root, slot)
+		var legacy := _load_progress(root, slot, verified_sources)
 		if legacy.get("ok", false) and legacy.get("path", "") == fork and legacy.payload.get("backend") == BACKEND and (not legacy.payload.has("save_safety") or _legacy_safety_receipt(legacy.payload, legacy.game_data)):
 			return safe_fork
 		return ""
-	if not FileAccess.file_exists(path) or _is_current_file(path, root):
+	if not FileAccess.file_exists(path) or _is_current_file(path, root, verified_sources):
 		return path
 	return fork
+
+func _verified_source(root: String, language: String, verified_sources: Dictionary) -> Dictionary:
+	if not verified_sources.has(language):
+		verified_sources[language] = source_identity(root, language)
+	return verified_sources[language]
 
 func source_identity(root: String, language: String) -> Dictionary:
 	if language not in ["RU", "EN"]:
@@ -344,47 +367,49 @@ func save_progress(root: String, scene: Dictionary, frame: Dictionary, slot: Str
 		"source_files_checked":identity.verified_files, "source_bytes_checked":identity.verified_bytes,
 		"game_data_base64":Marshalls.raw_to_base64(gd), "game_data_sha256":_digest(gd),
 		"saved_native_tick":int(frame.get("tick", 0)), "saved_at_utc":Time.get_datetime_string_from_system(true) + "Z"}
-	return _write_progress(root, slot, payload, authored_request or active_write)
+	# Reuse the full source check when validating an existing slot in this save operation.
+	var verified_sources := {language: identity}
+	return _write_progress(root, slot, payload, authored_request or active_write, verified_sources)
 
-func _write_progress(root: String, slot: String, payload: Dictionary, allow_unused_slot: bool) -> Dictionary:
+func _write_progress(root: String, slot: String, payload: Dictionary, allow_unused_slot: bool, verified_sources: Dictionary) -> Dictionary:
 	var directory := _slot_path(slot).get_base_dir()
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		return _fail("Не удалось создать папку сохранений.")
 	var new_slot: bool = payload.save_safety.policy == AUTHORED_SAVE_SAFETY and payload.save_safety.file_choice == NEW_SLOT_MODE
 	if not new_slot:
 		if _slot_occupied(slot):
-			return _commit_progress(root, slot, payload)
-		var result := _reserve_and_commit(root, slot, payload, false)
+			return _commit_progress(root, slot, payload, verified_sources)
+		var result := _reserve_and_commit(root, slot, payload, verified_sources, false)
 		if result.get("code") != "slot_reserved" or not allow_unused_slot or numbered_slot_index(slot) == 0:
 			return result
 		if _slot_occupied(slot):
-			return _commit_progress(root, slot, payload)
+			return _commit_progress(root, slot, payload, verified_sources)
 		# An absent numbered slot may still be reserved by an interrupted first write.
 		# Keep that reservation and allocate a different slot when no current file exists.
 	for number: int in range(1, NUMBERED_SLOT_LIMIT + 1):
 		var candidate := "slot%d" % number
 		if _slot_occupied(candidate):
 			continue
-		var result := _reserve_and_commit(root, candidate, payload, true)
+		var result := _reserve_and_commit(root, candidate, payload, verified_sources, true)
 		if result.get("code") not in ["slot_reserved", "slot_occupied"]:
 			return result
 	return _fail("Свободные номера сохранений закончились.")
 
-func _reserve_and_commit(root: String, slot: String, payload: Dictionary, new_slot: bool) -> Dictionary:
+func _reserve_and_commit(root: String, slot: String, payload: Dictionary, verified_sources: Dictionary, new_slot: bool) -> Dictionary:
 	# Coordinate new-slot allocation with the first ordinary write to the same slot.
 	var reservation := _slot_path(slot) + ".write-reservation"
 	if DirAccess.make_dir_absolute(reservation) != OK:
 		if DirAccess.dir_exists_absolute(reservation):
 			return {"ok":false, "code":"slot_reserved", "error":"Выбранный слот занят записью."}
 		return _fail("Не удалось зарезервировать слот сохранения.")
-	var result := _commit_progress(root, slot, payload, new_slot)
+	var result := _commit_progress(root, slot, payload, verified_sources, new_slot)
 	DirAccess.remove_absolute(reservation)
 	return result
 
-func _commit_progress(root: String, slot: String, payload: Dictionary, new_slot: bool = false) -> Dictionary:
+func _commit_progress(root: String, slot: String, payload: Dictionary, verified_sources: Dictionary, new_slot: bool = false) -> Dictionary:
 	if new_slot and _slot_occupied(slot):
 		return {"ok":false, "code":"slot_occupied", "error":"Выбранный слот уже существует."}
-	var path := _slot_path(slot) if new_slot else _write_path(slot, root)
+	var path := _slot_path(slot) if new_slot else _write_path(slot, root, verified_sources)
 	if path.is_empty():
 		return _fail("Целевой слот защищён или недопустим. Выберите отдельный локальный слот/папку; прежние файлы сохранены.")
 	# Hash exact serialized payload bytes: JSON numeric parsing cannot change this seal.
@@ -410,13 +435,29 @@ func _commit_progress(root: String, slot: String, payload: Dictionary, new_slot:
 	return {"ok":true, "path":path, "slot":slot, "policy":POLICY, "payload":payload}
 
 func load_progress(root: String, slot: String = "slot1") -> Dictionary:
+	return _load_progress(root, slot, {})
+
+func _load_progress(root: String, slot: String, verified_sources: Dictionary) -> Dictionary:
+	return verify_snapshot(root, snapshot_progress(slot), verified_sources)
+
+func snapshot_progress(slot: String) -> Dictionary:
 	var path := _read_path(slot)
 	if path.is_empty():
 		return _fail("Недопустимая папка или имя сохранения.")
-	var envelope: Variant = _read_json(path, 65536)
-	if not envelope is Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() > 65536:
 		if not FileAccess.file_exists(path) and slot == "slot1" and _normalized_save_directory() == _save_root + "saves/" + SAVE_NAMESPACE and FileAccess.file_exists(_save_root + "saves/slot1.json"):
 			return _fail("Сохранение прежнего экспериментального ядра несовместимо. Старый файл сохранён отдельно без изменений; начните новую игру.")
+		return _fail("Сохранение отсутствует или повреждено.")
+	var raw := file.get_buffer(file.get_length())
+	return {"ok": true, "path": path, "bytes": raw}
+
+func verify_snapshot(root: String, snapshot: Dictionary, verified_sources: Dictionary) -> Dictionary:
+	if not snapshot.get("ok", false):
+		return snapshot
+	var raw: PackedByteArray = snapshot.bytes
+	var envelope: Variant = JSON.parse_string(raw.get_string_from_utf8())
+	if not envelope is Dictionary:
 		return _fail("Сохранение отсутствует или повреждено.")
 	var version: Variant = envelope.get("version")
 	if envelope.get("format", "") != FORMAT or typeof(version) not in [TYPE_FLOAT, TYPE_INT] or version != VERSION:
@@ -439,7 +480,7 @@ func load_progress(root: String, slot: String = "slot1") -> Dictionary:
 	var gd := Marshalls.base64_to_raw(encoded)
 	if gd.size() != 0x300 or not _hex64(payload.get("game_data_sha256")) or _digest(gd) != payload.game_data_sha256:
 		return _fail("Повреждён блок игрового прогресса.")
-	var identity := source_identity(root, language)
+	var identity := _verified_source(root, language, verified_sources)
 	if not identity.ok:
 		return identity
 	for key: String in ["source_manifest_sha256", "profile_definition_sha256", "source_set_sha256"]:
@@ -456,10 +497,12 @@ func load_progress(root: String, slot: String = "slot1") -> Dictionary:
 	var warning := "Снимок создан во время сцены; продолжение этой сцены не гарантировано. Другой проверенный слот можно открыть отдельно; исходный файл сохранён." if transient and not authored else ""
 	if legacy_receipt and warning.is_empty():
 		warning = "Сохранение создано ранней версией проверки паузы. Продолжение не гарантировано; исходный файл сохранён."
+	if warning.is_empty() and _pending_granny_revival(level, gd):
+		warning = "Урок Бабули прерван, пока напарник выбыл. Оба героя вернутся после обычного возрождения, затем можно завершить урок."
 	var safety := {"legacy_receipt":legacy_receipt, "certified":certified, "transient_snapshot":transient, "warning":warning, "policy":AUTHORED_SAVE_SAFETY if authored else SAVE_SAFETY, "playable_resume_guaranteed":false}
-	return {"ok":true, "path":path, "profile":language, "level":level, "game_data":gd,
+	return {"ok":true, "path":snapshot.path, "profile":language, "level":level, "game_data":gd,
 		"expected_source_sha256":payload.level_source_sha256, "payload":payload, "resume_safety":safety,
 		"compatibility":{"save_backend":payload.backend, "runtime_backend":BACKEND,
 			"progress_schema":PROGRESS_SCHEMA, "lossless_game_data":true,
-			"source_slot_sha256":FileAccess.get_sha256(path), "source_payload_sha256":envelope.payload_sha256,
+			"source_slot_sha256":_digest(raw), "source_payload_sha256":envelope.payload_sha256,
 			"legacy_shape":not payload.has("runtime_backend") and not payload.has("progress_schema")}}

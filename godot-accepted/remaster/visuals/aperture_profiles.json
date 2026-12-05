@@ -1,0 +1,731 @@
+{
+ "64x16-a9f10214259926dd9ed1c0ed": {
+  "name": "masonry_outfall",
+  "turf_bank": true,
+  "bounds": [
+   0.288,
+   0.665,
+   0.308,
+   1.02
+  ],
+  "shoulder": 0.79,
+  "depth": 0.56,
+  "open_edges": [
+   "bottom"
+  ],
+  "shape": "arch"
+ },
+ "96x48-3ad3a90041226aaa25aeda7f": {
+  "name": "rock_outfall",
+  "bounds": [
+   0.366,
+   0.663,
+   0.733,
+   1.02
+  ],
+  "shoulder": 0.95,
+  "depth": 0.41,
+  "open_edges": [
+   "bottom"
+  ],
+  "shape": "arch"
+ },
+ "64x64-338c0c31570240c9d7028b56": {
+  "name": "cottage_casement",
+  "bounds": [
+   0.364,
+   0.605,
+   0.254,
+   0.739
+  ],
+  "shoulder": 0.35,
+  "depth": 0.14,
+  "open_edges": [],
+  "shape": "arch"
+ },
+ "64x64-c69f52cdc23259b0bc0a60de": {
+  "name": "gothic_casement",
+  "bounds": [
+   0.388,
+   0.647,
+   0.256,
+   0.731
+  ],
+  "shoulder": 0.42,
+  "depth": 0.2,
+  "open_edges": [],
+  "shape": "arch",
+  "eyes": {
+   "pixels": 64,
+   "style": "casement",
+   "pairs": [
+    [
+     27.5,
+     24.5,
+     30.5,
+     24.5,
+     1.34,
+     1.27
+    ],
+    [
+     35.5,
+     29.5,
+     38.5,
+     28.5,
+     1.32,
+     1.15
+    ],
+    [
+     34.5,
+     43.5,
+     37.5,
+     44.5,
+     1.34,
+     1.18
+    ]
+   ],
+   "erase": [
+    [
+     26,
+     23,
+     32,
+     26,
+     0,
+     2.8
+    ],
+    [
+     34,
+     27,
+     40,
+     31,
+     0,
+     -3.5
+    ],
+    [
+     33,
+     42,
+     39,
+     46,
+     0,
+     -3.4
+    ]
+   ]
+  },
+  "vertical": true
+ },
+ "64x64-12093d666aa1cf3e1068bf89": {
+  "name": "gothic_casement",
+  "bounds": [
+   0.388,
+   0.647,
+   0.256,
+   0.731
+  ],
+  "shoulder": 0.42,
+  "depth": 0.2,
+  "open_edges": [],
+  "shape": "arch",
+  "vertical": true
+ },
+ "64x64-26dfeccd819cd545650fdb70": {
+  "name": "ogee_lancet",
+  "bounds": [
+   0.367,
+   0.619,
+   0.215,
+   0.79
+  ],
+  "shoulder": 0.39,
+  "depth": 0.22,
+  "open_edges": [],
+  "shape": "pointed"
+ },
+ "64x64-fc56a7305fa76282cd3756c1": {
+  "name": "lancet",
+  "bounds": [
+   0.346,
+   0.633,
+   0.27,
+   0.741
+  ],
+  "shoulder": 0.47,
+  "depth": 0.21,
+  "open_edges": [],
+  "shape": "pointed"
+ },
+ "64x64-369aeca654fc7bb496e49db2": {
+  "name": "round_light",
+  "bounds": [
+   0.247,
+   0.765,
+   0.235,
+   0.726
+  ],
+  "shoulder": 0.49,
+  "depth": 0.2,
+  "open_edges": [],
+  "shape": "ellipse",
+  "vertical": true
+ },
+ "64x64-777c193f0a1be9dd6136a666": {
+  "name": "round_light",
+  "bounds": [
+   0.33,
+   0.735,
+   0.16,
+   0.5
+  ],
+  "shoulder": 0.33,
+  "depth": 0.115,
+  "open_edges": [],
+  "shape": "ellipse"
+ },
+ "64x64-b7f6305c9ed008c417b3fc84": {
+  "name": "fire_window",
+  "bounds": [
+   0.3,
+   0.697,
+   0.26,
+   0.752
+  ],
+  "shoulder": 0.44,
+  "depth": 0.18,
+  "open_edges": [],
+  "shape": "arch"
+ },
+ "64x64-1acd85553a84772865f51988": {
+  "name": "blue_casement_right",
+  "bounds": [
+   0.685,
+   1.02,
+   0.211,
+   1.02
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    0.685,
+    1.02
+   ],
+   [
+    0.685,
+    0.715
+   ],
+   [
+    0.703,
+    0.603
+   ],
+   [
+    0.752,
+    0.49
+   ],
+   [
+    0.814,
+    0.393
+   ],
+   [
+    0.901,
+    0.293
+   ],
+   [
+    1.02,
+    0.211
+   ],
+   [
+    1.02,
+    1.02
+   ]
+  ],
+  "depth": 0.2,
+  "vertical": true,
+  "open_edges": [
+   "right",
+   "bottom"
+  ]
+ },
+ "64x64-fe1d02f4e04c5f9bf281a23c": {
+  "name": "blue_casement_lower",
+  "bounds": [
+   0.685,
+   1.02,
+   -0.02,
+   0.778
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    0.685,
+    -0.02
+   ],
+   [
+    1.02,
+    -0.02
+   ],
+   [
+    1.02,
+    0.778
+   ],
+   [
+    0.774,
+    0.778
+   ]
+  ],
+  "depth": 0.2,
+  "vertical": true,
+  "open_edges": [
+   "right",
+   "top"
+  ],
+  "ribs": [
+   [
+    0.71,
+    0.083,
+    1.02,
+    0.083,
+    0.012
+   ],
+   [
+    0.735,
+    0.319,
+    1.02,
+    0.319,
+    0.013
+   ],
+   [
+    0.758,
+    0.537,
+    1.02,
+    0.537,
+    0.013
+   ]
+  ]
+ },
+ "64x64-755163b668ec479a2692d28c": {
+  "name": "chapel_glass",
+  "bounds": [
+   -0.02,
+   0.178,
+   0.14,
+   0.905
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    -0.02,
+    0.14
+   ],
+   [
+    0.047,
+    0.168
+   ],
+   [
+    0.101,
+    0.239
+   ],
+   [
+    0.154,
+    0.33
+   ],
+   [
+    0.178,
+    0.407
+   ],
+   [
+    0.137,
+    0.905
+   ],
+   [
+    -0.02,
+    0.905
+   ]
+  ],
+  "depth": 0.22,
+  "vertical": true,
+  "open_edges": [
+   "left"
+  ]
+ },
+ "64x64-250c3c9ebe7e31033bc8bad9": {
+  "name": "haunted_water_gate",
+  "bounds": [
+   0.145,
+   0.845,
+   0.23,
+   0.6
+  ],
+  "shape": "rect",
+  "depth": 0.18,
+  "open_edges": [],
+  "eyes": {
+   "pixels": 64,
+   "style": "gate",
+   "pairs": [
+    [
+     21.5,
+     22,
+     31.5,
+     22,
+     4.15,
+     2.55
+    ],
+    [
+     38.5,
+     30.5,
+     46.5,
+     27.5,
+     3.3,
+     2.05
+    ]
+   ],
+   "erase": [
+    [
+     16,
+     17,
+     37,
+     27,
+     0,
+     10.5
+    ],
+    [
+     35,
+     24,
+     51,
+     34,
+     0,
+     11.0
+    ]
+   ]
+  }
+ },
+ "64x64-0271117e2b386328d243e860": {
+  "name": "tower_casement_upper",
+  "bounds": [
+   -0.02,
+   0.22,
+   0.41,
+   1.02
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    -0.02,
+    0.41
+   ],
+   [
+    0.055,
+    0.424
+   ],
+   [
+    0.128,
+    0.481
+   ],
+   [
+    0.19,
+    0.552
+   ],
+   [
+    0.22,
+    0.602
+   ],
+   [
+    0.22,
+    1.02
+   ],
+   [
+    -0.02,
+    1.02
+   ]
+  ],
+  "depth": 0.19,
+  "vertical": true,
+  "open_edges": [
+   "left",
+   "bottom"
+  ],
+  "ribs": [
+   [
+    -0.02,
+    0.862,
+    0.22,
+    0.862,
+    0.021
+   ]
+  ]
+ },
+ "64x64-96aa584057c9ffcb0c5572c6": {
+  "name": "tower_casement_lower",
+  "bounds": [
+   -0.02,
+   0.22,
+   -0.02,
+   0.565
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    -0.02,
+    -0.02
+   ],
+   [
+    0.22,
+    -0.02
+   ],
+   [
+    0.213,
+    0.565
+   ],
+   [
+    -0.02,
+    0.565
+   ]
+  ],
+  "depth": 0.19,
+  "vertical": true,
+  "open_edges": [
+   "left",
+   "top"
+  ],
+  "ribs": [
+   [
+    -0.02,
+    0.23,
+    0.218,
+    0.23,
+    0.021
+   ]
+  ]
+ },
+ "64x64-33a4d02fe8a38cebb077c89b": {
+  "name": "tower_side_lancet",
+  "bounds": [
+   0.864,
+   1.02,
+   0.177,
+   0.742
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    0.864,
+    0.742
+   ],
+   [
+    0.864,
+    0.38
+   ],
+   [
+    0.888,
+    0.318
+   ],
+   [
+    0.948,
+    0.244
+   ],
+   [
+    1.02,
+    0.177
+   ],
+   [
+    1.02,
+    0.742
+   ]
+  ],
+  "depth": 0.165,
+  "vertical": true,
+  "open_edges": [
+   "right"
+  ]
+ },
+ "64x64-44fdd5d1efa0100a062184f5": {
+  "name": "split_ringing_door",
+  "bounds": [
+   -0.02,
+   0.168,
+   0.321,
+   1.02
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    -0.02,
+    0.321
+   ],
+   [
+    0.038,
+    0.336
+   ],
+   [
+    0.116,
+    0.388
+   ],
+   [
+    0.154,
+    0.453
+   ],
+   [
+    0.168,
+    0.53
+   ],
+   [
+    0.168,
+    1.02
+   ],
+   [
+    -0.02,
+    1.02
+   ]
+  ],
+  "depth": 0.14,
+  "vertical": true,
+  "open_edges": [
+   "left",
+   "bottom"
+  ]
+ },
+ "64x64-c3ae7910b33116002fd761ce": {
+  "name": "ringing_door",
+  "bounds": [
+   0.346,
+   0.677,
+   0.31,
+   1.02
+  ],
+  "shape": "outline",
+  "outline": [
+   [
+    0.346,
+    1.02
+   ],
+   [
+    0.346,
+    0.524
+   ],
+   [
+    0.369,
+    0.4
+   ],
+   [
+    0.437,
+    0.337
+   ],
+   [
+    0.5,
+    0.31
+   ],
+   [
+    0.567,
+    0.325
+   ],
+   [
+    0.634,
+    0.39
+   ],
+   [
+    0.677,
+    0.495
+   ],
+   [
+    0.677,
+    1.02
+   ]
+  ],
+  "depth": 0.14,
+  "vertical": true,
+  "open_edges": [
+   "bottom"
+  ]
+ },
+ "64x64-52bb9c9446776317a85e915d": {
+  "variant_of": "64x64-0271117e2b386328d243e860",
+  "actor_window": true
+ },
+ "64x64-e404700131fe2887879bbcb6": {
+  "variant_of": "64x64-0271117e2b386328d243e860",
+  "actor_window": true
+ },
+ "64x64-e5db3fc2b778cb778d9e89cc": {
+  "variant_of": "64x64-0271117e2b386328d243e860",
+  "actor_window": true
+ },
+ "64x64-94046bd1561eb5da7dc73952": {
+  "variant_of": "64x64-96aa584057c9ffcb0c5572c6",
+  "actor_window": true
+ },
+ "64x64-9b3359d6410556889050ec6c": {
+  "variant_of": "64x64-96aa584057c9ffcb0c5572c6",
+  "actor_window": true
+ },
+ "64x64-f10c872b3aa99403eee9eedf": {
+  "variant_of": "64x64-96aa584057c9ffcb0c5572c6",
+  "actor_window": true
+ },
+ "48x47-6b98cf639f20a8fad2c65bfd": {
+  "name": "gothic_stained_border",
+  "panel": "border",
+  "actor_window": true
+ },
+ "96x96-1060676d9d2f5d715ab4f9af": {
+  "name": "gothic_stained_portrait",
+  "panel": "portrait",
+  "actor_window": true
+ },
+ "96x48-1b1608757e37b823006f3301": {
+  "name": "norse_plank_door",
+  "shape": "rect",
+  "bounds": [
+   0.4166666666666667,
+   0.5625,
+   0.5958333333333333,
+   1.005
+  ],
+  "depth": 0.075,
+  "vertical": true,
+  "open_edges": [
+   "bottom"
+  ],
+  "ribs": [
+   [
+    0.416667,
+    0.679167,
+    0.497396,
+    0.679167,
+    0.006,
+    0.01
+   ],
+   [
+    0.416667,
+    0.894792,
+    0.497396,
+    0.894792,
+    0.006,
+    0.01
+   ]
+  ],
+  "surround_ribs": [
+   [
+    0.383854,
+    0.595833,
+    0.383854,
+    1.004167,
+    0.029,
+    0.02
+   ],
+   [
+    0.59375,
+    0.595833,
+    0.59375,
+    1.004167,
+    0.029,
+    0.02
+   ],
+   [
+    0.321875,
+    0.51875,
+    0.65625,
+    0.51875,
+    0.068,
+    0.03
+   ]
+  ]
+ }
+}

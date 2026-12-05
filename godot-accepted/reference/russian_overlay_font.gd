@@ -4,6 +4,9 @@ extends RefCounted
 const FONT_SIZE := 64
 const LATIN := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const DIGITS := "0123456789"
+const CREDIT_YE_CELL := Vector2i(16, 18)
+const CREDIT_YE_INK := Vector2(6.0, 7.0) # Ink top and height in the PC credits atlas.
+const CYRILLIC_YE_GLYPH := 0x4f
 
 # The Russian PC atlas reuses several Latin and accented slots. These are
 # verified visible shapes indexed by the native one-based glyph ID, not byte
@@ -24,9 +27,11 @@ const OUTLINE := Color("#151822")
 var _typeface := FontVariation.new()
 var _text_server := TextServerManager.get_primary_interface()
 var _letters: Dictionary[int, Dictionary] = {}
+var _align_credits: bool
 
 
-func _init() -> void:
+func _init(align_credits: bool = false) -> void:
+	_align_credits = align_credits
 	_typeface.base_font = ThemeDB.fallback_font
 	_typeface.variation_embolden = 1.15
 
@@ -73,6 +78,9 @@ func register_letter(glyph: int, source_texture: Dictionary) -> void:
 	var ink := _ink_bounds(Image.create_from_data(width, height, false, Image.FORMAT_RGBA8, rgba))
 	if not ink.has_area():
 		return
+	if _align_credits and glyph == CYRILLIC_YE_GLYPH and Vector2i(width, height) == CREDIT_YE_CELL:
+		if Vector2(ink.position.y, ink.size.y) == CREDIT_YE_INK:
+			ink.position.y += 1.0
 	var cache_size := Vector2i(FONT_SIZE, 0)
 	for font_rid: RID in _typeface.get_rids():
 		var index := _text_server.font_get_glyph_index(font_rid, FONT_SIZE, character.unicode_at(0), 0)

@@ -215,6 +215,63 @@ void spawnTemplates(const TbBlock& b, std::set<uint16_t>& out) {
     }
 }
 
+void restoreContainerRewards(TbWorld& world, const std::map<uint16_t, TbActor>& templates) {
+    const auto validBit = [](uint16_t bit) { return (bit & ~7u) < 0x5e1; };
+    const auto collected = [&](uint16_t bit) {
+        return validBit(bit) && (world.GD[500 + (bit >> 3)] & (1u << (bit & 7)));
+    };
+    const auto coinAward = [](const TbLogicItem& item) {
+        if (item.tag != 0x53 || le16(item.d, 0) != 22 || le16(item.d, 4) != 2) return false;
+        const uint16_t amount = le16(item.d, 2);
+        return amount > 0 && amount <= 100;
+    };
+
+    // A placed reward or a previous match owns its collectible bit.
+    std::set<uint16_t> present;
+    for (const TbActor& actor : world.entities)
+        if ((actor.flags10 & 4) && validBit(actor.gdBit)) present.insert(actor.gdBit);
+
+    struct PendingReward {
+        uint16_t prototype;
+        V3 position;
+        int16_t yaw;
+        uint8_t zone;
+    };
+    std::vector<PendingReward> pending;
+    for (const TbActor& container : world.entities) {
+        if (container.behaviour != 14 || !(container.flags10 & 4) || !collected(container.gdBit)) continue;
+        for (const auto& entry : container.blocks) {
+            bool markedRemoved = false;
+            for (const TbLogicItem& item : entry.second) {
+                if (item.tag != 0x56 || le32(item.d, 0) != 0x10) {
+                    const uint16_t bit = le16(item.d, 2);
+                    markedRemoved = item.tag == 0x53 && le16(item.d, 0) == 106 && le16(item.d, 4) != 0 &&
+                        (bit == container.gdBit || bit == 0xffffu);
+                    continue;
+                }
+                if (!markedRemoved) continue;
+
+                const uint16_t prototype = le16(item.d, 12);
+                const auto found = templates.find(prototype);
+                if (found == templates.end()) continue;
+                const TbActor& reward = found->second;
+                if (reward.behaviour != 14 || !(reward.flags10 & 4) || !validBit(reward.gdBit) ||
+                    collected(reward.gdBit) || present.contains(reward.gdBit)) continue;
+                if (!std::ranges::any_of(reward.blocks, [&](const auto& block) {
+                        return std::ranges::any_of(block.second, coinAward);
+                    })) continue;
+
+                pending.push_back({prototype, container.spawn, container.spawnYaw, container.zone});
+                present.insert(reward.gdBit);
+            }
+        }
+    }
+
+    // Use the ordinary spawn and pickup paths. The saved container is still removed on its first tick.
+    for (const PendingReward& reward : pending)
+        if (TbActor* actor = world.spawn(reward.prototype, reward.position, reward.yaw)) actor->zone = reward.zone;
+}
+
 bool isInstance(const TbChunk& ch) { return ch.type == 0x07 || ch.type == 0x0a || ch.type == 0x63; }
 
 } // namespace
@@ -674,6 +731,7 @@ TbWorld TbWorld::load(const BzeFile& bze, const Scene& scene, const std::array<u
     // Ownership/defaults already supply empty paths and no selected node; ordinary resets preserve them.
     w.GD[0x9f] = 0;
     w.camScript.flags = 0x40;
+    if (gd) restoreContainerRewards(w, w.templates_);
     return w;
 }
 
@@ -1906,7 +1964,10 @@ uint32_t TbWorld::action(TbActor& a, const TbLogicItem& it) {
         auto op = [&](TbActor& t) {
             switch (idx) {
             case 0: t.f20 |= A; break;
-            case 1: t.f24 |= A; break;
+            case 1:
+                t.f24 |= A;
+                if (A & 4) t.frustumCulled = false;  // explicit authored hide holds over camera culling
+                break;
             case 2: t.f28 |= A; break;
             case 3: t.f20 &= ~A; break;
             case 4: t.f24 &= ~A; break;

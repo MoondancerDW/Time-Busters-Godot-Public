@@ -277,7 +277,7 @@ func service_sfx() -> void:
 	for voice: Dictionary in _voices.values():
 		if bool(voice.loop):
 			_feed_loop(voice)
-func render_latest(bridge: RefCounted) -> void:
+func render_latest(bridge: RefCounted, track: int = 0) -> void:
 	service_sfx()
 	var desired: Dictionary = bridge.call("reconcile_music_output")
 	if not desired.get("ok", false):
@@ -288,10 +288,12 @@ func render_latest(bridge: RefCounted) -> void:
 		_stop_music()
 		_music_instance = instance
 		if desired.get("playing", false) and enabled:
-			_music_player.stream = _generator(int(desired.get("sample_rate", 44100)))
+			var replacement := _music_replacement(track)
+			_music_player.stream = replacement if replacement != null else _generator(int(desired.get("sample_rate", 44100)))
 			_music_player.stream_paused = _host_hold or _music_native_paused
 			_music_player.play()
-			_music_playback = _retain_generator_playback(_music_player)
+			if replacement == null:
+				_music_playback = _retain_generator_playback(_music_player)
 			_music_starts += 1
 	_music_native_paused = bool(desired.get("paused", false))
 	_music_player.stream_paused = _host_hold or _music_native_paused
@@ -313,6 +315,20 @@ func render_latest(bridge: RefCounted) -> void:
 			_note_error("Music generator rejected bounded PCM")
 			break
 		_music_pushed_frames += samples.size()
+
+func _music_replacement(track: int) -> AudioStreamOggVorbis:
+	if track < 2 or track > 255:
+		return null
+	var path := "user://remaster/music/%d.ogg" % track
+	if not FileAccess.file_exists(path):
+		return null
+	var source := FileAccess.open(path, FileAccess.READ)
+	if source == null or source.get_length() > 32 * 1024 * 1024:
+		return null
+	var stream := AudioStreamOggVorbis.load_from_buffer(source.get_buffer(source.get_length()))
+	if stream != null:
+		stream.loop = true
+	return stream
 
 func stop_all() -> void:
 	_music_instance = -1

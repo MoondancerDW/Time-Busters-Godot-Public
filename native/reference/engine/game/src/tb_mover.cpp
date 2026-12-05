@@ -450,6 +450,16 @@ TbWorld::MoveOut TbWorld::move(TbActor& a, const std::array<int32_t, 3>& target,
     MoverWorld mw{g.col, g.cache, g.gather, g.boxPoly, g.contacts.data(), g.views.data(), kProbes.data(), S.data(), dt,
                   [&req](Body& body, const Sweep& w) { fxTouchHook(body, w, req); }};
     tbm::move(b, req, r ? &st : nullptr, g.mover, mw);
+    // Overlapping point movers can be pushed far past the initial sweep even as they rise.
+    // Cap an opposite-direction correction at a solid floor and preserve the upward velocity.
+    const bool freePointProp = (a.flags0 & 0x08000110u) == 0x08000110u && a.parent < 0;
+    if (freePointProp && req.touchedCount && !req.floor && !b.groundPoly
+        && a.vel[1] < 0 && b.vel.y < 0 && req.disp.y > 0) {
+        // Match the native point sweep's eight-unit skin.
+        const auto floor = col.query({a.pos.x, a.pos.y - 8, a.pos.z}, req.disp, 0, 0, a.flags10);
+        if (floor && floor->n[1] < kTbFloorNy)
+            req.disp = {floor->p.x - a.pos.x, floor->p.y - a.pos.y, floor->p.z - a.pos.z};
+    }
     for (auto& [e, eb] : g.staged) {
         if (e == &a) continue;
         e->f20 = eb->f20, e->f24 = eb->f24, e->f28 = eb->f28;

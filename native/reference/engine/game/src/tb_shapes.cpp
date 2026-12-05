@@ -680,10 +680,13 @@ bool boxCapsulePush(BoxCapsulePush& r) {
         const int32_t t = den <= 0 ? 0 : (num << 12) / den;
         if (tBest < t) tBest = s16(t), j = i;
     }
-    if (tBest == -1) {  // the whole segment within those slabs: straight out of face k
+    const auto pushOutFromFace = [&] {
         int16_t v = s16(r.ext[k] + int16_t(r.radius));
         if (q[k] < 0) v = s16(-v);
         r.push[k] = s16(r.push[k] + s16(v - s[k]));
+    };
+    if (tBest == -1) {  // the whole segment within those slabs: straight out of face k
+        pushOutFromFace();
         return true;
     }
     const bool through = absw(wrap((int64_t(d[k]) * tBest >> 12) + s[k])) < r.ext[k];
@@ -718,8 +721,13 @@ bool boxCapsulePush(BoxCapsulePush& r) {
     if (dist < sq(r.radius) || through) {
         int32_t len = root(shl(dist, 8)) >> 4;
         if (through) len = -len;
+        if (len == 0) {
+            // Coincident closest points have no edge normal. Separate along the selected face.
+            pushOutFromFace();
+        } else {
+            r.push = r.push + scaled(z, r.radius + (2 - len), len);
+        }
         pushed = true;
-        r.push = r.push + scaled(z, r.radius + (2 - len), len);
     }
     return pushed;
 }

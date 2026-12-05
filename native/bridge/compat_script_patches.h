@@ -27,7 +27,18 @@ inline constexpr std::array<std::uint8_t, 9> kRugbyResetReplacement{
     0x52, 0x08, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
+// AZBOSS01 pot 378 drops template 346, whose collectible is +5 at bit 240.
+// Bit 227 belongs to a different pot and must not hide this reward on revisit.
+inline constexpr std::array<std::uint8_t, 3> kSamPotOriginal{0x65, 0xe3, 0x00};
+inline constexpr std::array<std::uint8_t, 3> kSamPotReplacement{0x65, 0xf0, 0x00};
+
 inline constexpr std::array kScriptPatches{
+    ScriptPatch{
+        "eb1dc6edb5de504e0e8803d691f9434eac98996683f0c91eb4e2a9fa17eb530a",
+        104724,
+        kSamPotOriginal,
+        kSamPotReplacement,
+    },
     ScriptPatch{
         "1d2dd3066fe43c91cdfda1357abab40555ce92a2896f32d618fb339bb034d15d",
         154343,

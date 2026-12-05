@@ -86,6 +86,8 @@ void TbWorld::viewList() {
         TbActor& a = *all[i];
         a.f24 |= 4;
         a.active = false;
+        a.activationPassed = false;
+        a.frustumCulled = false;
         a.collidable = (a.flags0 & 0x2000100) == 0x100 && !(a.view & 0x20) && colliders < collCap_ - 1 &&
                        !(&a == &partner && (GD[0xa2] & 3));
         colliders += a.collidable;
@@ -97,6 +99,7 @@ void TbWorld::viewList() {
             release(a);
             continue;
         }
+        a.activationPassed = true;
         a.sleep -= dec;
         if (a.sleep >= 1) continue;
         a.sleep = 0;
@@ -177,6 +180,7 @@ void TbWorld::viewList() {
                         out = bits != 0xf;
                     }
                 }
+                a.frustumCulled = out;
                 if (out && !(a.view & 0x50)) { a.far = false; release(a); continue; }
                 // In view in another zone than the camera's (@0x45fc8a): the GTE screen box of two box corners (pos +
                 // min / max, y as pos.y - box y) must meet that zone's portal rectangle (the render's 640×480 y-up
@@ -196,7 +200,12 @@ void TbWorld::viewList() {
             }
         }
         if (listed >= viewCap_ - 3) {
-            for (size_t j = i + 1; j < all.size(); ++j) all[j]->active = all[j]->collidable = all[j]->far = false;
+            a.frustumCulled = false;
+            for (size_t j = i + 1; j < all.size(); ++j) {
+                all[j]->active = all[j]->collidable = all[j]->far = false;
+                all[j]->activationPassed = false;
+                all[j]->frustumCulled = false;
+            }
             break;
         }
         listed += !(a.flags0 & 0x4000000) && a.behaviour != 6;  // players take the two slots; class 6 is not listed
@@ -217,7 +226,10 @@ void TbWorld::viewList() {
         return parent && (parent->f24 & 4);
     };
     for (TbActor* a : all)
-        if (a->active && hiddenByParent(*a)) a->f24 |= 4, a->active = false, release(*a);
+        if (a->active && hiddenByParent(*a)) {
+            a->frustumCulled = false;
+            a->f24 |= 4, a->active = false, release(*a);
+        }
 
     // 0x4604a3: priority entries first, then other admitted entities, then the last HUD.
     // Keep the tick's order even if a subsequent script changes an entry's view flags.
@@ -437,15 +449,21 @@ bool TbWorld::hitIntake(TbActor& a) {
             }
             if (!a.curAnim) a.animLast = false, a.anim.flags &= ~0x3000u;  // +0x14c 0: +0x14e &= 0xcfff
             a.attachPart = -1;
-            // The exe clamps each (0x450650) before detaching it, i.e. on its +0xe4 = +0x12c local record: the ray runs
-            // to the local position and the clamp rewrites only +0x13c, which the detach leaves unused (+0xe4 back to
-            // +0xec, +0xfc untouched). No observable effect, so not run here.
             forEachEntity([&](TbActor& c) {
                 if (c.parent != int32_t(a.uid) || !(c.flags0 & 0x2802)) return;
+                const bool heldProp = player && c.parentPart >= 0 && !c.rideRec;
+                const V3 heldPosition = c.pos;
                 c.f20 &= ~0x8000u;
                 c.f24 |= 0x80;
                 if (c.progMask[1] & 0x80) runProgram(c, 0, 0x80);
+                const bool releasedHere = (c.parent < 0 || c.parent == int32_t(a.uid)) && c.pos == heldPosition;
                 detach(c);
+                // The PC clamp wrote the carried local coordinate, which detach discarded. Use the same release
+                // sweep at the world pose for physical props, leaving script-owned repositioning alone.
+                const bool collidableProp = (c.flags0 & 0x06000100u) == 0x100;
+                const TbStateRec* release = c.rec();
+                if (heldProp && releasedHere && collidableProp && !(c.f20 & 0x2000) && release && (release->flagsA & 0x800000))
+                    dropClamp(a, c);
             });
             for (uint16_t b : {a.rec()->logicA, a.rec()->logicB})
                 if (b) {
@@ -1457,7 +1475,10 @@ void TbWorld::attackHits(TbActor& a, const std::vector<TbActor*>& touched) {
     }
     const bool aPl = a.flags0 & 0x4000000;
     const TbActor* par = entity(a.parent);
-    const bool free = !par || (par->flags0 & 0x1000c) || (par->rec() && (par->rec()->flagsA & 0x20000) && par->attachPart >= 0);
+    // The animation's attach point may be cleared while a held weapon is still bound to its hand.
+    const bool holdingWeapon = !aPl && (a.flags0 & 2) && a.parentPart >= 0;
+    const bool free = !par || (par->flags0 & 0x1000c) ||
+                      (par->rec() && (par->rec()->flagsA & 0x20000) && (par->attachPart >= 0 || holdingWeapon));
     for (TbActor* cp : t) {
         TbActor& c = *cp;
         const bool cPl = c.flags0 & 0x4000000;
